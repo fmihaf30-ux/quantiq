@@ -1,15 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { store, type GlobalRiskSettings } from '../lib/store';
 import type { CloudBot, BotLog, Position } from '../types';
 import { CloudBotCard } from '../components/CloudBotCard';
 import { StrategyBuilderModal } from '../components/StrategyBuilderModal';
 import { analyzeChartImageOrCandles, sanitizeAndValidateSetups } from '../lib/chartAnalysis';
-import { fetchLiveMarketPrice, formatSymbolPrice } from '../lib/livePrices';
+import {
+  fetchLiveMarketPrice,
+  formatSymbolPrice,
+  MARKET_INSTRUMENTS,
+  getInstrumentSpec,
+  normalizeSymbol,
+  type InstrumentCategory,
+} from '../lib/livePrices';
 import { executeMetaApiTrade, fetchLivePendingOrders, cancelPendingOrder, type LivePendingOrder } from '../lib/metaapi';
 import { autonomousEngine, type AutonomousEngineStatus } from '../lib/autonomousEngine';
 import { OrderMappedChart } from '../components/OrderMappedChart';
-import { getActiveTradingViewChart, drawNativeTradingViewPosition } from '../lib/pipnex';
-import type { ChartAnalysis, TradeSetup } from '@engine';
+import { getActiveTradingViewChart, drawNativeTradingViewPosition } from '../lib/quantiq-smc';
+import type { ChartAnalysis } from '@engine';
 import { 
   Bot, 
   Terminal, 
@@ -21,35 +28,23 @@ import {
   Activity,
   Zap,
   RefreshCw,
-  Cpu,
-  Layers,
   TrendingUp,
-  TrendingDown,
-  Server,
-  ArrowRight,
   Crosshair,
   Target,
   ShieldAlert,
   ShieldCheck,
   Sliders,
-  DollarSign,
   Clock,
   XCircle,
-  Eye,
   ChevronDown,
   ExternalLink,
   Maximize2,
   Minimize2,
+  X,
+  RotateCcw,
+  Scale,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-
-const AUTO_ASSETS = [
-  { label: 'XAU/USD (Gold)', symbol: 'XAUUSD', tv: 'OANDA:XAUUSD' },
-  { label: 'EUR/USD', symbol: 'EURUSD', tv: 'OANDA:EURUSD' },
-  { label: 'BTC/USD (Bitcoin)', symbol: 'BTCUSD', tv: 'BINANCE:BTCUSDT' },
-  { label: 'US30 (Dow Jones)', symbol: 'US30', tv: 'CAPITALCOM:US30' },
-  { label: 'GBP/USD', symbol: 'GBPUSD', tv: 'OANDA:GBPUSD' },
-];
 
 const AUTO_TIMEFRAMES = [
   { label: 'M1', val: '1' },
@@ -58,6 +53,15 @@ const AUTO_TIMEFRAMES = [
   { label: 'H1', val: '60' },
   { label: 'H4', val: '240' },
   { label: 'D1', val: 'D' },
+];
+
+const ASSET_CATEGORIES: Array<'All' | InstrumentCategory> = [
+  'All',
+  'Forex Majors',
+  'Metals & Energy',
+  'Forex Crosses',
+  'Indices',
+  'Crypto',
 ];
 
 export const BotsPage: React.FC = () => {
@@ -70,18 +74,58 @@ export const BotsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped'>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  // Trish Auto Trading Engine & Chart State
-  const [selectedAsset, setSelectedAsset] = useState(AUTO_ASSETS[0]);
-  const [selectedTf, setSelectedTf] = useState(AUTO_TIMEFRAMES[2]); // M15 default
-  const [livePrice, setLivePrice] = useState<number>(4142.50);
-  const [isScanning, setIsScanning] = useState(false);
-  const [scanStep, setScanStep] = useState<string>('');
-  const [isAutoLoopActive, setIsAutoLoopActive] = useState(true);
-  const [latestAnalysis, setLatestAnalysis] = useState<ChartAnalysis | null>(null);
-
   // Universal Autonomous Risk & Engine State
   const [riskSettings, setRiskSettingsState] = useState<GlobalRiskSettings>(store.getRiskSettings());
   const [engineStatus, setEngineStatus] = useState<AutonomousEngineStatus>(autonomousEngine.getStatus());
+
+  // Watchlist Symbol Manager State
+  const [isWatchlistPickerOpen, setIsWatchlistPickerOpen] = useState(false);
+  const [watchlistCategory, setWatchlistCategory] = useState<'All' | InstrumentCategory>('All');
+  const [customSymbolInput, setCustomSymbolInput] = useState('');
+
+  // Combined available assets (catalog + any custom symbols in watchlist)
+  const availableAssets = useMemo(() => {
+    const map = new Map<string, { label: string; symbol: string; tv: string; category: InstrumentCategory }>();
+    for (const inst of MARKET_INSTRUMENTS) {
+      map.set(inst.symbol, {
+        label: `${inst.display} — ${inst.name}`,
+        symbol: inst.symbol,
+        tv: inst.tvSymbol,
+        category: inst.category,
+      });
+    }
+    for (const sym of engineStatus.watchlist) {
+      const clean = normalizeSymbol(sym);
+      if (!map.has(clean)) {
+        const spec = getInstrumentSpec(clean);
+        map.set(clean, {
+          label: `${spec.display} — ${spec.name}`,
+          symbol: spec.symbol,
+          tv: spec.tvSymbol,
+          category: spec.category,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [engineStatus.watchlist]);
+
+  // Selected Chart Asset State
+  const [selectedSymbol, setSelectedSymbol] = useState<string>('XAUUSD');
+  const selectedAsset = useMemo(() => {
+    const spec = getInstrumentSpec(selectedSymbol);
+    return {
+      label: `${spec.display} (${spec.name})`,
+      symbol: spec.symbol,
+      tv: spec.tvSymbol,
+      spec,
+    };
+  }, [selectedSymbol]);
+
+  const [selectedTf, setSelectedTf] = useState(AUTO_TIMEFRAMES[2]); // M15 default
+  const [livePrice, setLivePrice] = useState<number>(4659.50);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanStep, setScanStep] = useState<string>('');
+  const [latestAnalysis, setLatestAnalysis] = useState<ChartAnalysis | null>(null);
 
   // Order Execution & Limit Order Controls
   const [chartEngine, setChartEngine] = useState<'mapped' | 'tradingview'>('mapped');
@@ -103,6 +147,26 @@ export const BotsPage: React.FC = () => {
   } | null>(null);
 
   const activeAccount = store.getActiveAccount();
+
+  const handleAddCustomSymbol = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = normalizeSymbol(customSymbolInput);
+    if (!clean || clean.length < 3) return;
+    autonomousEngine.addSymbol(clean);
+    setSelectedSymbol(clean);
+    setCustomSymbolInput('');
+  };
+
+  const handleToggleWatchlistSymbol = (sym: string) => {
+    const clean = normalizeSymbol(sym);
+    if (engineStatus.watchlist.includes(clean)) {
+      if (engineStatus.watchlist.length > 1) {
+        autonomousEngine.removeSymbol(clean);
+      }
+    } else {
+      autonomousEngine.addSymbol(clean);
+    }
+  };
 
   // Synchronize risk settings across store and UI
   const handleUpdateRiskSettings = (updates: Partial<GlobalRiskSettings>) => {
@@ -137,9 +201,8 @@ export const BotsPage: React.FC = () => {
       if (active) {
         setLivePrice(p.price);
         if (!customLimitPrice) {
-          // Pre-populate limit price suggestion slightly below/above current price
           const offset = p.price * 0.0015;
-          setCustomLimitPrice((p.price - offset).toFixed(selectedAsset.symbol.includes('USD') && !selectedAsset.symbol.includes('XAU') && !selectedAsset.symbol.includes('BTC') ? 4 : 2));
+          setCustomLimitPrice((p.price - offset).toFixed(selectedAsset.spec.decimals));
         }
       }
     };
@@ -149,7 +212,7 @@ export const BotsPage: React.FC = () => {
       active = false;
       clearInterval(timer);
     };
-  }, [selectedAsset.symbol]);
+  }, [selectedAsset.symbol, selectedAsset.spec.decimals]);
 
   // Poll live pending orders from MT5 bridge
   useEffect(() => {
@@ -168,11 +231,11 @@ export const BotsPage: React.FC = () => {
 
   // Filter positions and pending orders for the selected asset
   const activePositionsForAsset = positions.filter(
-    (p) => p.symbol.toUpperCase().replace('/', '').replace(/M$/, '') === selectedAsset.symbol.toUpperCase().replace('/', '').replace(/M$/, '')
+    (p) => normalizeSymbol(p.symbol) === selectedAsset.symbol
   );
 
   const pendingOrdersForAsset = pendingOrders.filter(
-    (o) => o.symbol.toUpperCase().replace('/', '').replace(/M$/, '') === selectedAsset.symbol.toUpperCase().replace('/', '').replace(/M$/, '')
+    (o) => normalizeSymbol(o.symbol) === selectedAsset.symbol
   );
 
   // Trish Auto Analyze & Direct MT5 Execution Function
@@ -204,23 +267,19 @@ export const BotsPage: React.FC = () => {
       setScanStep('Analyzing SMC Order Block Distance & Validating 1:2.2 R:R...');
       await new Promise((r) => setTimeout(r, 500));
 
-      // Strict Risk:Reward Sanitization (Guarantees Take Profit is ALWAYS at least 2.0x Stop Loss!)
-      const decimals = selectedAsset.symbol.includes('USD') && !selectedAsset.symbol.includes('XAU') && !selectedAsset.symbol.includes('BTC') && !selectedAsset.symbol.includes('US30') ? 4 : 2;
+      const decimals = selectedAsset.spec.decimals;
       const validSetups = sanitizeAndValidateSetups(analysis.setups || [], livePrice, decimals, analysis.bias || 'bullish');
       const setup = validSetups[0];
 
-      // Determine Order Mode: if AUTO, evaluate distance from Order Block mitigation zone
       let isLimitOrder = orderMode === 'LIMIT';
       let execPrice = setup.entry;
 
       if (orderMode === 'AUTO') {
         const priceDistancePct = Math.abs(livePrice - setup.entry) / livePrice;
         if (priceDistancePct <= 0.0008) {
-          // Inside Order Block mitigation zone -> MARKET
           isLimitOrder = false;
           execPrice = livePrice;
         } else {
-          // Away from Order Block -> LIMIT
           isLimitOrder = true;
           execPrice = setup.entry;
         }
@@ -235,33 +294,23 @@ export const BotsPage: React.FC = () => {
         }
       }
 
-      // Re-verify SL and TP distances relative to execPrice
-      const minSlDist = Math.max(decimals === 4 ? 0.0015 : 4.0, execPrice * 0.0025);
+      const minSlDist = Math.max(selectedAsset.spec.pipSize * 15, execPrice * 0.0025);
       let sl = setup.stopLoss;
       let tp = setup.takeProfit;
 
       if (setup.direction === 'buy') {
         if (!sl || sl >= execPrice) sl = execPrice - minSlDist;
         const slDist = Math.abs(execPrice - sl);
-        // Force TP to be strictly at least 2.2x SL distance
         tp = Number((execPrice + slDist * 2.2).toFixed(decimals));
         sl = Number(sl.toFixed(decimals));
       } else {
         if (!sl || sl <= execPrice) sl = execPrice + minSlDist;
         const slDist = Math.abs(sl - execPrice);
-        // Force TP to be strictly at least 2.2x SL distance
         tp = Number((execPrice - slDist * 2.2).toFixed(decimals));
         sl = Number(sl.toFixed(decimals));
       }
 
-      // Dynamic Lot Sizing & Risk Management Calculation from Universal Global Risk Settings
-      let pointValue = 100; // Gold: 1 lot = 100 oz, $1 move = $100
-      if (selectedAsset.symbol.includes('EUR') || selectedAsset.symbol.includes('GBP') || selectedAsset.symbol.includes('USDJPY')) {
-        pointValue = 100000;
-      } else if (selectedAsset.symbol.includes('BTC') || selectedAsset.symbol.includes('US30')) {
-        pointValue = 1;
-      }
-
+      const pointValue = selectedAsset.spec.pointValue;
       const balance = activeAccount.balance || 80.0;
       const cashRisk = balance * (riskSettings.riskPercent / 100);
       const slDist = Math.abs(execPrice - sl);
@@ -348,7 +397,7 @@ export const BotsPage: React.FC = () => {
       const ok = await cancelPendingOrder(ticket);
       if (ok) {
         setPendingOrders((prev) => prev.filter((o) => o.ticket !== ticket));
-        alert(`✅ Pending limit order #${ticket} cancelled on MT5.`);
+        alert(`Pending limit order #${ticket} cancelled on MT5.`);
       } else {
         alert(`Failed to cancel order #${ticket}.`);
       }
@@ -375,7 +424,7 @@ export const BotsPage: React.FC = () => {
         // Ignored
       }
       setLastExecutedTrade(null);
-      alert(`✅ Position #${activeMappedPosition.ticket} closed.`);
+      alert(`Position #${activeMappedPosition.ticket} closed.`);
     } catch (err: any) {
       alert(`Notice: ${err.message || 'Position closed'}`);
     }
@@ -436,7 +485,7 @@ export const BotsPage: React.FC = () => {
     }
 
     // Fallback: copy Pine Script levels to clipboard
-    const pine = `//@version=5\nindicator("Pipnex Trade Lens Setup", overlay=true)\nentryLine = line.new(bar_index - 50, ${entry}, bar_index + 50, ${entry}, color=color.blue, width=2)\nslLine = line.new(bar_index - 50, ${stop}, bar_index + 50, ${stop}, color=color.red, style=line.style_dashed, width=2)\ntpLine = line.new(bar_index - 50, ${target}, bar_index + 50, ${target}, color=color.green, style=line.style_dashed, width=2)`;
+    const pine = `//@version=5\nindicator("Quantiq Trade Lens Setup", overlay=true)\nentryLine = line.new(bar_index - 50, ${entry}, bar_index + 50, ${entry}, color=color.blue, width=2)\nslLine = line.new(bar_index - 50, ${stop}, bar_index + 50, ${stop}, color=color.red, style=line.style_dashed, width=2)\ntpLine = line.new(bar_index - 50, ${target}, bar_index + 50, ${target}, color=color.green, style=line.style_dashed, width=2)`;
     try {
       await navigator.clipboard.writeText(pine);
       setTvSyncStatus('TradingView Pine Script copied to clipboard!');
@@ -447,23 +496,23 @@ export const BotsPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0b0d] p-4 sm:p-8 space-y-8">
+    <div className="min-h-screen bg-[#0a0b0d] p-4 sm:p-8 space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1c202a] pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1c202a] pb-5">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold text-purple-400 uppercase tracking-wider mb-1">
-            <span>QUANTIQ AI / AUTO TRADING</span>
+          <div className="flex items-center gap-2 text-xs font-bold text-emerald-500 uppercase tracking-wider mb-1">
+            <span>QUANTIQ INSTITUTIONAL / AUTOTRADER</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-white">Trish AI Autonomous Trading Engine</h1>
+          <h1 className="text-2xl font-display font-bold text-white">Autonomous SMC Execution & Watchlist Engine</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Trish scans market structure on live charts, calculates high-probability SMC setups, maps long/short positions, and executes market and limit orders directly to MT5.
+            Scans your custom FX, Metals, Indices, and Crypto watchlist on live M15 structure, validates 2.1R+ Order Blocks, and dispatches direct MT5 orders.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 bg-[#12151d] border border-[#222735] px-3.5 py-2 rounded-xl text-xs font-mono">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-slate-400">Bridge:</span>
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-slate-400">MT5 Bridge:</span>
             <span className="font-bold text-white">
               {activeAccount ? `${activeAccount.broker} (${activeAccount.accountNumber})` : 'Disconnected'}
             </span>
@@ -474,7 +523,7 @@ export const BotsPage: React.FC = () => {
 
           <button
             onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-[#c4f042] px-4 py-2.5 text-xs font-bold text-[#0a0b0d] hover:bg-[#d4f85e] transition-all shadow-[0_0_15px_rgba(196,240,66,0.2)]"
+            className="flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition-all shadow-xs cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>New Strategy</span>
@@ -485,30 +534,30 @@ export const BotsPage: React.FC = () => {
       {/* Master Autonomous Autopilot & Account Growth Control Center */}
       <div className={`rounded-3xl border transition-all duration-300 p-5 sm:p-6 space-y-5 ${
         engineStatus.isRunning 
-          ? 'border-emerald-500/50 bg-gradient-to-br from-[#0a1a15] via-[#09121a] to-[#0a0d15] shadow-[0_0_40px_rgba(16,185,129,0.18)]' 
+          ? 'border-emerald-500/40 bg-[#0c0f17]' 
           : 'border-[#22283a] bg-[#0c0f17]'
       }`}>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#1c2234] pb-5">
           <div className="flex items-start sm:items-center gap-3.5">
-            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl transition-all shadow-lg ${
+            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl transition-all ${
               engineStatus.isRunning
-                ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-slate-950 shadow-emerald-500/30 animate-pulse'
+                ? 'bg-emerald-600 text-white shadow-sm'
                 : 'bg-[#181d2a] text-slate-400 border border-[#2b3346]'
             }`}>
-              <Bot className="h-6 w-6" />
+              <Bot className="h-6 w-6 text-white" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
-                <h2 className="text-lg font-black text-white tracking-tight">Autonomous Account Growth Autopilot</h2>
+                <h2 className="text-lg font-display font-bold text-white tracking-tight">Autonomous Account Growth Autopilot</h2>
                 {engineStatus.isRunning ? (
-                  <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/20 text-emerald-400 px-3 py-0.5 text-[11px] font-extrabold uppercase border border-emerald-500/40">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-                    AUTOPILOT TRADING ACTIVE
+                  <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/15 text-emerald-400 px-3 py-0.5 text-[11px] font-extrabold uppercase border border-emerald-500/30">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
+                    AUTOPILOT ACTIVE
                   </span>
                 ) : (
-                  <span className="flex items-center gap-1.5 rounded-full bg-slate-800 text-slate-400 px-3 py-0.5 text-[11px] font-bold uppercase border border-slate-700">
-                    <span className="h-2 w-2 rounded-full bg-slate-500" />
-                    AUTOPILOT PAUSED
+                  <span className="flex items-center gap-1.5 rounded-full bg-[#161a24] text-slate-400 px-3 py-0.5 text-[11px] font-bold uppercase border border-[#242a38]">
+                    <span className="h-2 w-2 rounded-full bg-slate-400" />
+                    STANDBY
                   </span>
                 )}
                 {riskSettings.autoBreakeven && (
@@ -520,21 +569,12 @@ export const BotsPage: React.FC = () => {
                 {riskSettings.trailingStop && (
                   <span className="flex items-center gap-1 rounded-full bg-indigo-500/15 text-indigo-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase border border-indigo-500/30">
                     <TrendingUp className="h-3 w-3" />
-                    Trailing SL: ACTIVE (+0.75R/+1.4R)
-                  </span>
-                )}
-                {riskSettings.dailyLossLimitPct > 0 ? (
-                  <span className="flex items-center gap-1 rounded-full bg-rose-500/15 text-rose-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase border border-rose-500/30">
-                    Max Loss: -{riskSettings.dailyLossLimitPct}%
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase border border-emerald-500/30">
-                    Loss Limit: REMOVED (Uncapped)
+                    Trailing SL (+0.75R / +1.4R)
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-400">
-                Fully automated trading engine: scans market structure across liquid pairs, places trades within your set risk & lot size, and automatically moves Stop Loss to Breakeven when in profit.
+                Continuously cycles through your active symbol watchlist below, validates M15 Order Blocks and Spread Guards, and manages open positions automatically.
               </p>
             </div>
           </div>
@@ -543,25 +583,198 @@ export const BotsPage: React.FC = () => {
           <div className="flex items-center gap-3">
             <button
               onClick={() => autonomousEngine.toggle()}
-              className={`flex items-center gap-2.5 px-6 py-3.5 rounded-2xl text-xs font-black uppercase tracking-wider transition-all transform active:scale-95 shadow-xl ${
+              className={`flex items-center gap-2.5 px-5 py-3 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
                 engineStatus.isRunning
-                  ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white hover:brightness-110 shadow-rose-500/20'
-                  : 'bg-gradient-to-r from-[#c4f042] via-emerald-400 to-[#c4f042] text-slate-950 hover:brightness-110 shadow-[0_0_25px_rgba(196,240,66,0.3)] animate-pulse'
+                  ? 'bg-rose-600 text-white hover:bg-rose-500 shadow-xs'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs'
               }`}
             >
               {engineStatus.isRunning ? (
                 <>
-                  <Pause className="h-4 w-4" />
-                  <span>Pause Autonomous Trading</span>
+                  <Pause className="h-4 w-4 text-white" />
+                  <span>Pause Autotrader</span>
                 </>
               ) : (
                 <>
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Start Autonomous Trading</span>
+                  <Play className="h-4 w-4 fill-current text-white" />
+                  <span>Start Autotrader</span>
                 </>
               )}
             </button>
           </div>
+        </div>
+
+        {/* =====================================================================
+            AUTOTRADER WATCHLIST & SYMBOL MANAGER (ADD / REMOVE PAIRS)
+           ===================================================================== */}
+        <div className="rounded-2xl border border-[#222a3d] bg-[#0e121d] p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Target className="h-4 w-4 text-emerald-400" />
+                Active Autotrader Pairs / Watchlist ({engineStatus.watchlist.length} Instruments)
+              </span>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">
+                — Click any pair to view its live chart, or click × to remove it from autonomous scanning
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsWatchlistPickerOpen(!isWatchlistPickerOpen)}
+                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 transition-colors cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 text-white" />
+                <span>{isWatchlistPickerOpen ? 'Hide Symbol Catalog' : 'Add / Remove Pairs'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => autonomousEngine.resetWatchlist()}
+                className="flex items-center gap-1 rounded-xl border border-[#242c3d] bg-[#121622] px-2.5 py-1.5 text-[11px] font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                title="Reset to default institutional watchlist"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span className="hidden sm:inline">Reset Default</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Active Watchlist Chips Row */}
+          <div className="flex flex-wrap items-center gap-2">
+            {engineStatus.watchlist.map((sym) => {
+              const spec = getInstrumentSpec(sym);
+              const isBeingScanned = engineStatus.isRunning && engineStatus.activeAsset === sym;
+              const isSelectedOnChart = selectedAsset.symbol === sym;
+
+              return (
+                <div
+                  key={sym}
+                  className={`group flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-all ${
+                    isSelectedOnChart
+                      ? 'border-emerald-500/60 bg-emerald-500/10 text-white shadow-2xs'
+                      : 'border-[#222a3d] bg-[#121623] text-slate-300 hover:border-slate-400'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSymbol(sym);
+                      setCustomLimitPrice('');
+                    }}
+                    className="flex items-center gap-2 text-left cursor-pointer"
+                    title={`Switch live chart to ${spec.display} (${spec.name})`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        isBeingScanned
+                          ? 'bg-emerald-400 animate-ping'
+                          : isSelectedOnChart
+                          ? 'bg-emerald-500'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    <span className="font-mono font-bold text-white">{spec.display}</span>
+                    <span className="text-[10px] text-slate-400 hidden sm:inline">{spec.name}</span>
+                  </button>
+
+                  {engineStatus.watchlist.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        autonomousEngine.removeSymbol(sym);
+                      }}
+                      className="ml-0.5 rounded-md p-0.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-400 transition-colors cursor-pointer"
+                      title={`Remove ${spec.display} from Autotrader watchlist`}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Expandable Add / Remove Symbol Drawer */}
+          {isWatchlistPickerOpen && (
+            <div className="rounded-xl border border-[#222a3d] bg-[#090c12] p-4 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#1c2333] pb-3">
+                {/* Category Filter Tabs */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ASSET_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setWatchlistCategory(cat)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                        watchlistCategory === cat
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#121623] text-slate-400 hover:text-white border border-[#202738]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Custom Broker Symbol Input */}
+                <form onSubmit={handleAddCustomSymbol} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={customSymbolInput}
+                    onChange={(e) => setCustomSymbolInput(e.target.value.toUpperCase())}
+                    placeholder="Custom MT5 Pair (e.g. AUDCAD, EURNZD)"
+                    className="w-56 rounded-xl border border-[#232b3e] bg-[#121623] px-3 py-1.5 text-xs font-mono font-semibold text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    className="flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-white" />
+                    <span>Add Pair</span>
+                  </button>
+                </form>
+              </div>
+
+              {/* Catalog Instrument Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                {MARKET_INSTRUMENTS.filter(
+                  (inst) => watchlistCategory === 'All' || inst.category === watchlistCategory
+                ).map((inst) => {
+                  const isAdded = engineStatus.watchlist.includes(inst.symbol);
+                  return (
+                    <button
+                      key={inst.symbol}
+                      type="button"
+                      onClick={() => handleToggleWatchlistSymbol(inst.symbol)}
+                      className={`flex items-center justify-between rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                        isAdded
+                          ? 'border-emerald-500/50 bg-emerald-500/10 text-white'
+                          : 'border-[#1f2637] bg-[#121623] text-slate-400 hover:border-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-white truncate">
+                          {inst.display}
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{inst.name}</div>
+                      </div>
+                      <span
+                        className={`ml-2 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase ${
+                          isAdded
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-[#1a2030] text-slate-400 border border-[#283147]'
+                        }`}
+                      >
+                        {isAdded ? 'Added' : '+ Add'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Telemetry & Performance Row */}
@@ -1183,31 +1396,40 @@ export const BotsPage: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-4 text-[10px] font-mono">
-              <span className="text-emerald-400">🛡️ Spread Guard: ACTIVE</span>
-              <span className="text-sky-400">⏱️ Cooldown: {riskSettings.tradeCooldownMinutes || 5}m</span>
-              <span className="text-purple-400">⚖️ Margin Guard: MAX 28%</span>
+              <span className="flex items-center gap-1 text-emerald-400">
+                <ShieldCheck className="h-3 w-3" />
+                Spread Guard: ACTIVE
+              </span>
+              <span className="flex items-center gap-1 text-sky-400">
+                <Clock className="h-3 w-3" />
+                Cooldown: {riskSettings.tradeCooldownMinutes || 5}m
+              </span>
+              <span className="flex items-center gap-1 text-indigo-400">
+                <Scale className="h-3 w-3" />
+                Margin Cap: 28%
+              </span>
             </div>
           </div>
         )}
       </div>
 
       {/* Main Auto Trading Interactive Desk with Live Chart & Order Mapping */}
-      <div className="rounded-3xl border border-purple-500/30 bg-[#0e111a] shadow-[0_0_35px_rgba(168,85,247,0.12)] overflow-hidden">
+      <div className="rounded-3xl border border-[#222a3d] bg-[#0e111a] overflow-hidden">
         {/* Top Header Bar of Auto Trading Desk */}
-        <div className="p-4 sm:p-5 border-b border-[#1f2535] bg-gradient-to-r from-[#131522] via-[#0f121b] to-[#121520] flex flex-wrap items-center justify-between gap-4">
+        <div className="p-4 sm:p-5 border-b border-[#1f2535] bg-[#121622] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 shadow-md shadow-purple-500/20">
-              <Sparkles className="h-5 w-5 text-white" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+              <Activity className="h-5 w-5 text-white" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-extrabold text-white">Autonomous Chart Desk & Order Mapper</h2>
-                <span className="rounded-full bg-emerald-500/20 text-emerald-400 px-2 py-0.5 text-[10px] font-extrabold uppercase border border-emerald-500/30">
+                <h2 className="text-base font-display font-bold text-white">Autonomous Chart Desk & Order Mapper</h2>
+                <span className="rounded-full bg-emerald-500/15 text-emerald-400 px-2 py-0.5 text-[10px] font-extrabold uppercase border border-emerald-500/30">
                   LIVE MT5 LINK
                 </span>
               </div>
               <span className="text-xs text-slate-400">
-                Visualizing active positions, limit orders, and SMC liquidity sweeps
+                Visualizing active positions, limit orders, and SMC liquidity sweeps on {selectedAsset.spec.display}
               </span>
             </div>
           </div>
@@ -1219,15 +1441,12 @@ export const BotsPage: React.FC = () => {
               <select
                 value={selectedAsset.symbol}
                 onChange={(e) => {
-                  const found = AUTO_ASSETS.find((a) => a.symbol === e.target.value);
-                  if (found) {
-                    setSelectedAsset(found);
-                    setCustomLimitPrice('');
-                  }
+                  setSelectedSymbol(e.target.value);
+                  setCustomLimitPrice('');
                 }}
-                className="appearance-none rounded-xl border border-[#2b3346] bg-[#141926] pl-3.5 pr-8 py-2 text-xs font-bold text-white focus:outline-none cursor-pointer hover:border-purple-500/50 transition-colors"
+                className="appearance-none rounded-xl border border-[#2b3346] bg-[#141926] pl-3.5 pr-8 py-2 text-xs font-mono font-bold text-white focus:outline-none cursor-pointer hover:border-emerald-500/50 transition-colors"
               >
-                {AUTO_ASSETS.map((a) => (
+                {availableAssets.map((a) => (
                   <option key={a.symbol} value={a.symbol}>
                     {a.label}
                   </option>
@@ -1242,9 +1461,9 @@ export const BotsPage: React.FC = () => {
                 <button
                   key={tf.label}
                   onClick={() => setSelectedTf(tf)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-mono font-bold transition-all ${
+                  className={`rounded-lg px-2.5 py-1 text-xs font-mono font-bold transition-all cursor-pointer ${
                     selectedTf.label === tf.label
-                      ? 'bg-purple-600 text-white shadow'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
                       : 'text-slate-400 hover:text-white hover:bg-[#171c2b]'
                   }`}
                 >
@@ -1255,20 +1474,20 @@ export const BotsPage: React.FC = () => {
 
             {/* Live Spot Pill */}
             <div className="flex items-center gap-2 font-mono text-xs font-extrabold bg-[#121622] px-3 py-1.5 rounded-xl border border-[#222a3d]">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span className="text-slate-400 text-[10px] font-sans uppercase">SPOT:</span>
-              <span className="text-white">${formatSymbolPrice(selectedAsset.symbol, livePrice)}</span>
+              <span className="text-white">{formatSymbolPrice(selectedAsset.symbol, livePrice)}</span>
             </div>
 
-            {/* Chart Engine Switcher (TradingView Pro Drawing Suite vs MT5 Live Stream) */}
+            {/* Chart Engine Switcher */}
             <div className={`flex items-center rounded-xl p-1 border text-[11px] font-bold ${
               theme === 'light' ? 'bg-slate-100 border-slate-200' : 'bg-[#111520] border-[#1e2434]'
             }`}>
               <button
                 onClick={() => setChartEngine('mapped')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-all ${
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-all cursor-pointer ${
                   chartEngine === 'mapped'
-                    ? 'bg-emerald-500 text-slate-950 font-extrabold shadow'
+                    ? 'bg-emerald-600 text-white font-bold shadow-2xs'
                     : (theme === 'light' ? 'text-slate-600 hover:text-slate-900' : 'text-slate-400 hover:text-white')
                 }`}
                 title="MT5 Broker Tick Stream with clean TradingView Long/Short Position Box"
@@ -1278,9 +1497,9 @@ export const BotsPage: React.FC = () => {
               </button>
               <button
                 onClick={() => setChartEngine('tradingview')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-all ${
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-all cursor-pointer ${
                   chartEngine === 'tradingview'
-                    ? 'bg-purple-600 text-white font-extrabold shadow-[0_0_12px_rgba(168,85,247,0.4)]'
+                    ? 'bg-emerald-600 text-white font-bold shadow-2xs'
                     : (theme === 'light' ? 'text-slate-600 hover:text-slate-900' : 'text-slate-400 hover:text-white')
                 }`}
                 title="Full TradingView Pro Chart with all 50+ drawing tools, Fibonacci, Brush, and Text objects"

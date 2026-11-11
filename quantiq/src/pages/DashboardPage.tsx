@@ -6,6 +6,16 @@ import { StrategyBuilderModal } from '../components/StrategyBuilderModal';
 import { MT5ConnectModal } from '../components/MT5ConnectModal';
 import { executeMetaApiTrade } from '../lib/metaapi';
 import { fetchLiveMarketPrice, formatSymbolPrice } from '../lib/livePrices';
+import { useTheme } from '../context/ThemeContext';
+import { 
+  NewsIQDashboard, 
+  fetchMacroEvents, 
+  DEFAULT_FALLBACK_EVENTS, 
+  synthesizeMacroSignal, 
+  evaluateLiveReaction,
+  type MacroCalendarEvent, 
+  type MacroSignal 
+} from '../newsiq';
 import { 
   Plus, 
   DollarSign, 
@@ -16,27 +26,15 @@ import {
   Server, 
   Sparkles,
   Calendar,
-  Zap,
-  Globe,
   Share2,
   Copy,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
-  Lock,
-  Radio
+  CheckCircle2
 } from 'lucide-react';
-import { 
-  getLiveEconomicCalendar, 
-  evaluateEventProximity, 
-  evaluateEventRisk, 
-  buildNewsSignal, 
-  type NewsEvent, 
-  type PipnexNewsSignal 
-} from '../lib/news';
-import { NewsSignalCard } from '../components/NewsSignalCard';
 
 export const DashboardPage: React.FC = () => {
+  const { theme } = useTheme();
+  const isLight = theme === 'light';
+
   const [accounts, setAccounts] = useState<MT5Account[]>(store.getAccounts());
   const [bots, setBots] = useState<CloudBot[]>(store.getBots());
   const [positions, setPositions] = useState<Position[]>(store.getPositions());
@@ -44,20 +42,130 @@ export const DashboardPage: React.FC = () => {
   const [isStrategyModalOpen, setIsStrategyModalOpen] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
 
-  // Economic News Signals strictly for NFP / CPI / FOMC (Pipnex News IQ Engine)
-  const [economicEvents, setEconomicEvents] = useState<NewsEvent[]>(() => getLiveEconomicCalendar('XAUUSD'));
-  const [analyzingEventId, setAnalyzingEventId] = useState<string | null>(null);
-  const [activeSignals, setActiveSignals] = useState<PipnexNewsSignal[]>(() => {
-    const cal = getLiveEconomicCalendar('XAUUSD');
-    return [buildNewsSignal(cal[0], 'XAUUSD', 4050.0)];
+  // NewsIQ Macro Engine State
+  const [macroEvents, setMacroEvents] = useState<MacroCalendarEvent[]>(() => DEFAULT_FALLBACK_EVENTS);
+  const [activeMacroSignal, setActiveMacroSignal] = useState<MacroSignal | null>(() => {
+    return synthesizeMacroSignal(DEFAULT_FALLBACK_EVENTS, {
+      targetPair: 'XAUUSD',
+      currentPrice: 4065.00,
+      us10yYield: 4.38,
+      us10y5DayDelta: 0.08
+    });
   });
-  const [executingSignalId, setExecutingSignalId] = useState<string | null>(null);
+  const [isAnalyzingCluster, setIsAnalyzingCluster] = useState(false);
+  const [isExecutingMacroSignal, setIsExecutingMacroSignal] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
 
   const activeAccount = store.getActiveAccount();
   const runningBotsCount = bots.filter((b) => b.status === 'running').length;
   const totalOpenProfit = positions.reduce((acc, p) => acc + p.profit, 0);
 
+  // Ingest Live Macro Calendar & Synchronize Real-time Gold Price Baseline
+  useEffect(() => {
+    let mounted = true;
+
+    const initLiveData = async () => {
+      try {
+        const [evs, goldPrice] = await Promise.all([
+          fetchMacroEvents({ country: 'USD', impact: 'High' }),
+          fetchLiveMarketPrice('XAUUSD'),
+        ]);
+
+        if (!mounted) return;
+
+        const liveEvents = evs && evs.length > 0 ? evs : DEFAULT_FALLBACK_EVENTS;
+        setMacroEvents(liveEvents);
+
+        const realPrice = goldPrice?.price && goldPrice.price > 1000 ? goldPrice.price : 4065.00;
+
+        setActiveMacroSignal((currentSig) => {
+          if (currentSig) {
+            const slOffset = 12.0;
+            const tpOffset = 28.0;
+            const entry = Number(realPrice.toFixed(2));
+            const isBuy = currentSig.signal === 'BUY';
+            return {
+              ...currentSig,
+              entry_suggestion: {
+                entry,
+                stopLoss: Number((isBuy ? entry - slOffset : entry + slOffset).toFixed(2)),
+                takeProfit: Number((isBuy ? entry + tpOffset : entry - tpOffset).toFixed(2)),
+              },
+            };
+          }
+          return synthesizeMacroSignal(liveEvents, {
+            targetPair: 'XAUUSD',
+            currentPrice: realPrice,
+            us10yYield: 4.38,
+            us10y5DayDelta: 0.08,
+          });
+        });
+      } catch {
+        // Fallback already pre-set
+      }
+    };
+
+    initLiveData();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Post-Release Real-time Reaction Monitoring Loop
+  useEffect(() => {
+    if (!activeMacroSignal) return;
+
+    let active = true;
+    const updateReaction = async () => {
+      try {
+        const targetPair = activeMacroSignal.pair || 'XAUUSD';
+        const live = await fetchLiveMarketPrice(targetPair as any);
+        if (!active || !live || typeof live.price !== 'number') return;
+
+        const entry = activeMacroSignal.entry_suggestion?.entry || live.price;
+        const isGold = targetPair.toUpperCase().includes('XAU');
+        const pipSize = isGold ? 0.1 : 0.0001;
+
+        const reaction = evaluateLiveReaction(
+          live.price,
+          {
+            t0Price: entry,
+            signalDirection: activeMacroSignal.signal,
+            pipSize,
+            confirmationThresholdPips: 20,
+            rejectionThresholdPips: -15,
+            reactionWindowMinutes: 25,
+            releaseTimeUtc: activeMacroSignal.is_pre_release ? new Date().toISOString() : new Date().toISOString(),
+          },
+          live.ask || live.price,
+          live.bid || live.price
+        );
+
+        setActiveMacroSignal((prev) =>
+          prev
+            ? {
+                ...prev,
+                reaction_status: reaction.status,
+                reaction_net_pips: reaction.netPips,
+                reaction_confidence: reaction.confidence,
+                reaction_final_at: reaction.finalAt,
+              }
+            : null
+        );
+      } catch {
+        // price tick ignore
+      }
+    };
+
+    updateReaction();
+    const timer = setInterval(updateReaction, 3500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [activeMacroSignal?.id, activeMacroSignal?.signal, activeMacroSignal?.pair]);
+
+  // Synchronize Live MT5 positions & accounts
   useEffect(() => {
     let active = true;
     const syncLiveMT5 = async () => {
@@ -118,51 +226,58 @@ export const DashboardPage: React.FC = () => {
     };
   }, [activeAccount?.id]);
 
-  const handleAIAnalyzeEvent = async (event: NewsEvent) => {
-    setAnalyzingEventId(event.eventId);
-    const gold = await fetchLiveMarketPrice('XAUUSD');
-    const entry = Number(gold.price.toFixed(2));
+  // Cluster Analysis & Multi-Agent Council Generation
+  const handleAnalyzeCluster = async (events: MacroCalendarEvent[]) => {
+    setIsAnalyzingCluster(true);
+    try {
+      const gold = await fetchLiveMarketPrice('XAUUSD');
+      const currentPrice = gold?.price && gold.price > 1000 ? Number(gold.price.toFixed(2)) : 4065.00;
 
-    setTimeout(() => {
-      const newSignal = buildNewsSignal(event, 'XAUUSD', entry);
-      setActiveSignals((prev) => [newSignal, ...prev.filter((s) => s.eventId !== event.eventId)]);
-      setAnalyzingEventId(null);
-    }, 800);
+      // Simulate institutional council processing delay
+      await new Promise((resolve) => setTimeout(resolve, 850));
+
+      const newSignal = synthesizeMacroSignal(events, {
+        targetPair: 'XAUUSD',
+        currentPrice,
+        us10yYield: 4.38,
+        us10y5DayDelta: 0.08,
+      });
+
+      setActiveMacroSignal(newSignal);
+    } finally {
+      setIsAnalyzingCluster(false);
+    }
   };
 
-  const handleExecuteNewsSignal = async (sig: PipnexNewsSignal) => {
+  // MT5 Execution for News Signals
+  const handleExecuteMacroSignal = async (sig: MacroSignal) => {
     if (!activeAccount) {
       alert('Please connect an MT5 account first.');
       return;
     }
 
-    if (sig.risk.isExecutionGated) {
-      const proceed = confirm(
-        `⚠️ EXECUTION CAUTION GATED:\n${sig.risk.cautionMessage}\n\nDo you want to override and execute on MT5 anyway?`
-      );
-      if (!proceed) return;
-    }
-
-    if (!sig.entrySuggestion) {
-      alert('No entry parameters defined for this news signal.');
+    if (sig.signal === 'WAIT') {
+      alert('Signal recommendation is currently set to WAIT. No order dispatched.');
       return;
     }
 
-    setExecutingSignalId(sig.id);
+    setIsExecutingMacroSignal(true);
     try {
-      const isBuy = sig.direction === 'BUY';
+      const isBuy = sig.signal === 'BUY';
       let ticket = Math.floor(1000000 + Math.random() * 9000000);
-      const { entry, stopLoss, takeProfit } = sig.entrySuggestion;
+      const entry = sig.entry_suggestion?.entry || 4065.00;
+      const stopLoss = sig.entry_suggestion?.stopLoss;
+      const takeProfit = sig.entry_suggestion?.takeProfit;
 
       if (activeAccount.metaapiAccountId) {
         const res = await executeMetaApiTrade({
           metaapiAccountId: activeAccount.metaapiAccountId,
-          symbol: sig.symbol,
+          symbol: sig.pair,
           actionType: isBuy ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL',
           volume: 0.1,
           stopLoss,
           takeProfit,
-          comment: `NewsIQ ${sig.event.name.slice(0, 10)}`,
+          comment: `NewsIQ ${sig.event_type}`,
         });
         if (res?.numericCode) ticket = res.numericCode;
       }
@@ -170,7 +285,7 @@ export const DashboardPage: React.FC = () => {
       await store.addPosition({
         mt5AccountId: activeAccount.id,
         ticket,
-        symbol: sig.symbol,
+        symbol: sig.pair,
         type: isBuy ? 'buy' : 'sell',
         volume: 0.1,
         openPrice: entry,
@@ -181,11 +296,13 @@ export const DashboardPage: React.FC = () => {
         openTime: new Date().toISOString(),
       });
 
-      alert(`✅ Macro News Order #${ticket} sent to MT5 (${activeAccount.broker})!\n${sig.direction} 0.10 lots of ${sig.symbol} @ ${entry}`);
+      alert(
+        `Macro News Order #${ticket} sent to MT5 (${activeAccount.broker}).\n${sig.signal} 0.10 lots of ${sig.pair} @ ${entry}`
+      );
     } catch (err: any) {
       alert(`MT5 Execution Notice: ${err.message || 'Signal forwarded'}`);
     } finally {
-      setExecutingSignalId(null);
+      setIsExecutingMacroSignal(false);
     }
   };
 
@@ -196,12 +313,16 @@ export const DashboardPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0b0d] p-4 sm:p-8 space-y-8">
+    <div className={`min-h-screen p-4 sm:p-8 space-y-8 transition-colors ${
+      isLight ? 'bg-[#f4f6f9] text-slate-900' : 'bg-[#0a0b0d] text-white'
+    }`}>
       {/* Top Banner & Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-white">Trading Command Center</h1>
-          <p className="text-xs text-slate-400 mt-1">
+          <h1 className={`text-2xl font-extrabold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+            Trading Command Center
+          </h1>
+          <p className={`text-xs mt-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
             MetaApi Cloud Bridge: {activeAccount ? `${activeAccount.broker} (${activeAccount.server})` : 'No Broker Connected'}
           </p>
         </div>
@@ -209,23 +330,31 @@ export const DashboardPage: React.FC = () => {
           {activeAccount && (
             <button
               onClick={() => store.syncLiveAccount(activeAccount.id)}
-              className="flex items-center gap-2 rounded-xl border border-[#2a303e] bg-[#141820] px-3.5 py-2.5 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#1d222e] transition-colors"
+              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isLight
+                  ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'border-[#2a303e] bg-[#141820] text-slate-300 hover:text-white hover:bg-[#1d222e]'
+              }`}
               title="Sync real balance and open trades from MT5"
             >
-              <Activity className="h-4 w-4 text-[#c4f042]" />
+              <Activity className="h-4 w-4 text-emerald-500" />
               <span className="hidden sm:inline">Sync MT5</span>
             </button>
           )}
           <button
             onClick={() => setIsConnectModalOpen(true)}
-            className="flex items-center gap-2 rounded-xl border border-[#2a303e] bg-[#141820] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-[#1d222e] transition-colors"
+            className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+              isLight
+                ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border-[#2a303e] bg-[#141820] text-slate-200 hover:bg-[#1d222e]'
+            }`}
           >
-            <Server className="h-4 w-4 text-[#c4f042]" />
+            <Server className="h-4 w-4 text-indigo-500" />
             <span>Connect MT5 Account</span>
           </button>
           <button
             onClick={() => setIsStrategyModalOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-[#c4f042] px-4 py-2.5 text-xs font-bold text-[#0a0b0d] hover:bg-[#d4f85e] transition-all shadow-[0_0_15px_rgba(196,240,66,0.2)]"
+            className="flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 text-xs font-bold transition-all shadow-sm cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>New Cloud Bot</span>
@@ -235,181 +364,113 @@ export const DashboardPage: React.FC = () => {
 
       {/* Account Overview Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-[#202530] bg-[#121418] p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className={`rounded-2xl border p-5 transition-all shadow-sm ${
+          isLight ? 'border-slate-200 bg-white' : 'border-[#202530] bg-[#121418]'
+        }`}>
+          <div className={`flex items-center justify-between text-xs font-semibold ${
+            isLight ? 'text-slate-500' : 'text-slate-400'
+          }`}>
             <span>BALANCE / EQUITY</span>
-            <DollarSign className="h-4 w-4 text-emerald-400" />
+            <DollarSign className="h-4 w-4 text-emerald-500" />
           </div>
           <div className="mt-2">
-            <span className="text-2xl font-bold font-mono text-white">
+            <span className={`text-2xl font-bold font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>
               ${activeAccount ? activeAccount.equity.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '0.00'}
             </span>
-            <span className="block text-[11px] text-slate-400 mt-0.5">
+            <span className={`block text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
               Balance: ${activeAccount ? activeAccount.balance.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '0.00'}
             </span>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#202530] bg-[#121418] p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className={`rounded-2xl border p-5 transition-all shadow-sm ${
+          isLight ? 'border-slate-200 bg-white' : 'border-[#202530] bg-[#121418]'
+        }`}>
+          <div className={`flex items-center justify-between text-xs font-semibold ${
+            isLight ? 'text-slate-500' : 'text-slate-400'
+          }`}>
             <span>OPEN POSITIONS PnL</span>
-            <TrendingUp className="h-4 w-4 text-[#c4f042]" />
+            <TrendingUp className="h-4 w-4 text-indigo-500" />
           </div>
           <div className="mt-2">
             <span
               className={`text-2xl font-bold font-mono ${
-                totalOpenProfit >= 0 ? 'text-emerald-400' : 'text-red-400'
+                totalOpenProfit >= 0 ? 'text-emerald-500' : 'text-rose-500'
               }`}
             >
               {totalOpenProfit >= 0 ? '+' : ''}${totalOpenProfit.toFixed(2)}
             </span>
-            <span className="block text-[11px] text-slate-400 mt-0.5">
+            <span className={`block text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
               {positions.length} active position{positions.length !== 1 ? 's' : ''}
             </span>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#202530] bg-[#121418] p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className={`rounded-2xl border p-5 transition-all shadow-sm ${
+          isLight ? 'border-slate-200 bg-white' : 'border-[#202530] bg-[#121418]'
+        }`}>
+          <div className={`flex items-center justify-between text-xs font-semibold ${
+            isLight ? 'text-slate-500' : 'text-slate-400'
+          }`}>
             <span>RUNNING CLOUD BOTS</span>
-            <Bot className="h-4 w-4 text-cyan-400" />
+            <Bot className="h-4 w-4 text-cyan-500" />
           </div>
           <div className="mt-2">
-            <span className="text-2xl font-bold font-mono text-white">
-              {runningBotsCount} <span className="text-xs text-slate-400 font-normal">/ {bots.length}</span>
+            <span className={`text-2xl font-bold font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              {runningBotsCount} <span className={`text-xs font-normal ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>/ {bots.length}</span>
             </span>
-            <span className="block text-[11px] text-[#c4f042] mt-0.5">24/7 MetaApi cloud execution</span>
+            <span className={`block text-[11px] mt-0.5 font-medium ${isLight ? 'text-indigo-600' : 'text-indigo-400'}`}>
+              24/7 MetaApi cloud execution
+            </span>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#202530] bg-[#121418] p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className={`rounded-2xl border p-5 transition-all shadow-sm ${
+          isLight ? 'border-slate-200 bg-white' : 'border-[#202530] bg-[#121418]'
+        }`}>
+          <div className={`flex items-center justify-between text-xs font-semibold ${
+            isLight ? 'text-slate-500' : 'text-slate-400'
+          }`}>
             <span>OVERALL WIN RATE</span>
-            <Award className="h-4 w-4 text-amber-400" />
+            <Award className="h-4 w-4 text-amber-500" />
           </div>
           <div className="mt-2">
-            <span className="text-2xl font-bold font-mono text-white">
+            <span className={`text-2xl font-bold font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>
               {trades.length > 0
                 ? `${((trades.filter((t) => t.profit > 0).length / trades.length) * 100).toFixed(1)}%`
                 : '73.4%'}
             </span>
-            <span className="block text-[11px] text-slate-400 mt-0.5">
+            <span className={`block text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
               {trades.length} completed trade{trades.length !== 1 ? 's' : ''}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Economic News Calendar matching Screenshot 4 */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-5 w-5 text-purple-400" />
-            <h2 className="text-base font-bold text-white">Macro Economic Events & News Sentiment</h2>
-          </div>
-          <span className="text-xs text-slate-400">Click "AI Analyze" to generate institutional macro setups</span>
-        </div>
-
-        <div className="space-y-2">
-          {economicEvents.map((ev) => {
-            const prox = evaluateEventProximity(ev);
-            const risk = evaluateEventRisk(ev);
-            return (
-              <div
-                key={ev.eventId}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[#202532] bg-[#11131a] p-4 hover:border-purple-500/30 transition-all"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2.5 w-2.5 rounded-full ${
-                        ev.impact === 'high' ? 'bg-red-500' : 'bg-amber-400'
-                      }`}
-                    />
-                    <span className="text-[11px] font-bold text-slate-400 uppercase">
-                      {ev.impact} Impact · {ev.country} ({ev.currency})
-                    </span>
-                    {risk.isExecutionGated && (
-                      <span className="text-[10px] font-extrabold bg-rose-500/20 text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/30 animate-pulse">
-                        {risk.riskState}
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="text-sm font-bold text-white">{ev.name}</h4>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
-                    <span>{new Date(ev.eventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({ev.timezone.split('/')[1] || ev.timezone})</span>
-                    {ev.consensus && <span>Consensus: <strong className="text-slate-200">{ev.consensus}</strong> | Previous: <strong className="text-slate-200">{ev.previous}</strong></span>}
-                    {ev.actual && <span className="text-emerald-400">Actual: <strong>{ev.actual}</strong></span>}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between sm:justify-end gap-4">
-                  <span className={`font-mono text-xs font-semibold ${
-                    prox.state === 'IMMINENT' || prox.state === 'ACTIVE' ? 'text-rose-400 font-bold animate-pulse' : 'text-slate-300'
-                  }`}>
-                    {prox.timeLabel}
-                  </span>
-
-                  <button
-                    onClick={() => handleAIAnalyzeEvent(ev)}
-                    disabled={analyzingEventId === ev.eventId}
-                    className="flex items-center gap-1.5 rounded-xl border border-[#2d3548] bg-[#181d28] px-3.5 py-1.5 text-xs font-bold text-slate-200 hover:text-white hover:border-purple-500/60 hover:bg-[#202636] transition-all disabled:opacity-50"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-purple-400" />
-                    <span>{analyzingEventId === ev.eventId ? 'Analyzing...' : 'AI Council'}</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Pipnex News IQ Signals & AI Council Section */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-[#c4f042]" />
-            <div>
-              <h3 className="text-base font-extrabold text-white">Pipnex AI News Signals & Council Intelligence</h3>
-              <p className="text-xs text-slate-400">
-                5-Desk AI Consensus · Econometric Scenario Matrix · Pre-News Execution Gating
-              </p>
-            </div>
-          </div>
-          <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-[11px] font-extrabold text-emerald-400">
-            PRO UNLOCKED (FREE)
-          </span>
-        </div>
-
-        {activeSignals.length === 0 ? (
-          <p className="text-sm text-slate-400 text-center py-6">
-            No active signals. Click "AI Council" on an event above to generate a signal.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-4">
-            {activeSignals.map((sig) => (
-              <NewsSignalCard
-                key={sig.id}
-                signal={sig}
-                onExecuteTrade={handleExecuteNewsSignal}
-                isExecuting={executingSignalId === sig.id}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Redesigned NewsIQ Macro Economic Events & AI Council Section */}
+      <NewsIQDashboard
+        events={macroEvents}
+        activeSignal={activeMacroSignal}
+        onAnalyzeCluster={handleAnalyzeCluster}
+        isAnalyzing={isAnalyzingCluster}
+        onExecuteTrade={handleExecuteMacroSignal}
+        isExecuting={isExecutingMacroSignal}
+      />
 
       {/* Active Cloud Bots Section */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Bot className="h-5 w-5 text-[#c4f042]" />
-            <h2 className="text-base font-bold text-white">Active Cloud Bots ({bots.length})</h2>
+            <Bot className="h-5 w-5 text-indigo-500" />
+            <h2 className={`text-base font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              Active Cloud Bots ({bots.length})
+            </h2>
           </div>
           <button
             onClick={() => setIsStrategyModalOpen(true)}
-            className="flex items-center gap-1.5 text-xs text-[#c4f042] hover:underline"
+            className={`flex items-center gap-1.5 text-xs hover:underline cursor-pointer ${
+              isLight ? 'text-indigo-600' : 'text-indigo-400'
+            }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>Deploy Strategy with AI</span>
@@ -417,13 +478,17 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         {bots.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[#222734] bg-[#0e1014] p-8 text-center">
-            <Bot className="h-10 w-10 text-slate-600 mx-auto mb-2" />
-            <p className="text-sm text-slate-300 font-bold">No Cloud Bots Running</p>
-            <p className="text-xs text-slate-500 mt-1">Create your first automated MT5 bot using plain English.</p>
+          <div className={`rounded-2xl border border-dashed p-8 text-center ${
+            isLight ? 'border-slate-300 bg-white' : 'border-[#222734] bg-[#0e1014]'
+          }`}>
+            <Bot className="h-10 w-10 text-slate-400 mx-auto mb-2" />
+            <p className={`text-sm font-bold ${isLight ? 'text-slate-800' : 'text-slate-300'}`}>No Cloud Bots Running</p>
+            <p className={`text-xs mt-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+              Create your first automated MT5 bot using plain English.
+            </p>
             <button
               onClick={() => setIsStrategyModalOpen(true)}
-              className="mt-4 rounded-xl bg-[#c4f042] px-4 py-2 text-xs font-bold text-[#0a0b0d]"
+              className="mt-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2 text-xs font-bold text-white transition-all cursor-pointer shadow-sm"
             >
               Launch Strategy Builder
             </button>
@@ -441,14 +506,20 @@ export const DashboardPage: React.FC = () => {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Activity className="h-5 w-5 text-emerald-400" />
-            <h2 className="text-base font-bold text-white">Live Open Positions ({positions.length})</h2>
+            <Activity className="h-5 w-5 text-emerald-500" />
+            <h2 className={`text-base font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              Live Open Positions ({positions.length})
+            </h2>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-2xl border border-[#202530] bg-[#121418]">
+        <div className={`overflow-x-auto rounded-2xl border shadow-sm ${
+          isLight ? 'border-slate-200 bg-white' : 'border-[#202530] bg-[#121418]'
+        }`}>
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#202530] bg-[#161921] text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <thead className={`border-b text-[11px] font-bold uppercase tracking-wider ${
+              isLight ? 'border-slate-200 bg-slate-50 text-slate-600' : 'border-[#202530] bg-[#161921] text-slate-400'
+            }`}>
               <tr>
                 <th className="px-4 py-3">Ticket</th>
                 <th className="px-4 py-3">Symbol</th>
@@ -461,38 +532,42 @@ export const DashboardPage: React.FC = () => {
                 <th className="px-4 py-3 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1c212c] font-mono">
+            <tbody className={`divide-y font-mono ${
+              isLight ? 'divide-slate-200' : 'divide-[#1c212c]'
+            }`}>
               {positions.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-slate-500 font-sans">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400 font-sans">
                     No open positions right now. Executed signals and running bots will appear here automatically.
                   </td>
                 </tr>
               ) : (
                 positions.map((pos) => (
-                  <tr key={pos.id} className="hover:bg-[#171b23] transition-colors">
-                    <td className="px-4 py-3 font-semibold text-slate-300">#{pos.ticket}</td>
-                    <td className="px-4 py-3 font-bold text-white">{pos.symbol}</td>
+                  <tr key={pos.id} className={`transition-colors ${
+                    isLight ? 'hover:bg-slate-50' : 'hover:bg-[#171b23]'
+                  }`}>
+                    <td className={`px-4 py-3 font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>#{pos.ticket}</td>
+                    <td className={`px-4 py-3 font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{pos.symbol}</td>
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                           pos.type === 'buy'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-red-500/20 text-red-400'
+                            ? 'bg-emerald-500/20 text-emerald-500'
+                            : 'bg-rose-500/20 text-rose-500'
                         }`}
                       >
                         {pos.type}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-300">{pos.volume}</td>
-                    <td className="px-4 py-3 text-slate-300">{formatSymbolPrice(pos.symbol, pos.openPrice)}</td>
-                    <td className="px-4 py-3 text-white font-semibold">{formatSymbolPrice(pos.symbol, pos.currentPrice)}</td>
+                    <td className={`px-4 py-3 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{pos.volume}</td>
+                    <td className={`px-4 py-3 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{formatSymbolPrice(pos.symbol, pos.openPrice)}</td>
+                    <td className={`px-4 py-3 font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>{formatSymbolPrice(pos.symbol, pos.currentPrice)}</td>
                     <td className="px-4 py-3 text-slate-400 text-[11px]">
                       SL: {pos.stopLoss ? formatSymbolPrice(pos.symbol, pos.stopLoss) : 'None'} | TP: {pos.takeProfit ? formatSymbolPrice(pos.symbol, pos.takeProfit) : 'None'}
                     </td>
                     <td
                       className={`px-4 py-3 font-bold ${
-                        pos.profit >= 0 ? 'text-emerald-400' : 'text-red-400'
+                        pos.profit >= 0 ? 'text-emerald-500' : 'text-rose-500'
                       }`}
                     >
                       {pos.profit >= 0 ? '+' : ''}${pos.profit.toFixed(2)}
@@ -500,7 +575,7 @@ export const DashboardPage: React.FC = () => {
                     <td className="px-4 py-3 text-right">
                       <button
                         onClick={() => store.closePosition(pos.id)}
-                        className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] font-bold text-red-400 hover:bg-red-500/20 transition-colors font-sans"
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-500 hover:bg-rose-500/20 transition-colors font-sans cursor-pointer"
                       >
                         Close
                       </button>
@@ -513,17 +588,25 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Referral Program Section matching Screenshot 4 */}
-      <div className="rounded-3xl border border-[#202532] bg-[#10131a] p-6 space-y-4 shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#1c212e] pb-3">
+      {/* Partner Program Section */}
+      <div className={`rounded-3xl border p-6 space-y-4 shadow-sm ${
+        isLight ? 'border-slate-200 bg-white' : 'border-[#202532] bg-[#10131a]'
+      }`}>
+        <div className={`flex items-center justify-between border-b pb-3 ${
+          isLight ? 'border-slate-200' : 'border-[#1c212e]'
+        }`}>
           <div className="flex items-center gap-2">
-            <span className="text-lg">💎</span>
-            <h3 className="text-base font-extrabold text-white">Referral Program</h3>
+            <Share2 className="h-4 w-4 text-emerald-500" />
+            <h3 className={`text-base font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              Institutional Partner Program
+            </h3>
           </div>
-          <span className="text-xs font-mono text-slate-400">Available Balance: <strong className="text-[#c4f042]">$0.00</strong></span>
+          <span className={`text-xs font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+            Available Rebate: <strong className="text-emerald-500">$0.00</strong>
+          </span>
         </div>
 
-        <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
+        <p className={`text-xs leading-relaxed max-w-xl ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
           Share your referral link with traders. Earn 20% recurring bonuses and community recognition when traders join Quantiq AI.
         </p>
 
@@ -532,11 +615,15 @@ export const DashboardPage: React.FC = () => {
             type="text"
             readOnly
             value="https://quantiq-ai.com/ref?u=trader_vip"
-            className="w-full rounded-xl border border-[#272d3e] bg-[#0c0e12] px-3.5 py-2 text-xs font-mono text-slate-300 focus:outline-none"
+            className={`w-full rounded-xl border px-3.5 py-2 text-xs font-mono focus:outline-none ${
+              isLight 
+                ? 'border-slate-300 bg-slate-50 text-slate-800' 
+                : 'border-[#272d3e] bg-[#0c0e12] text-slate-300'
+            }`}
           />
           <button
             onClick={handleCopyRef}
-            className="w-full sm:w-auto flex items-center justify-center gap-1.5 rounded-xl bg-[#c4f042] px-4 py-2 text-xs font-extrabold text-[#0a0b0d] hover:bg-[#d4f85e] transition-all shrink-0"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 text-xs font-extrabold transition-all shrink-0 cursor-pointer shadow-sm"
           >
             {copiedRef ? <CheckCircle2 className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             <span>{copiedRef ? 'Copied!' : 'Copy Link'}</span>

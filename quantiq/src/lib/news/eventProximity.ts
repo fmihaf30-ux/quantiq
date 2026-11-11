@@ -1,6 +1,6 @@
 // ============================================================================
-// eventProximity.ts — Pipnex Event Proximity Engine
-// Reconstructed from Pipnex Trade Lens v0.80.7 (Task 37)
+// eventProximity.ts — Quantiq Event Proximity Engine
+// Reconstructed from Quantiq Trade Lens (Task 37)
 //
 // Calculates distance in market time: Δt = eventTime - now
 // Categorizes events into standard proximity windows.

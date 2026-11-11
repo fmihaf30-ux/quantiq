@@ -5,6 +5,8 @@ node_modules/
 # Production builds
 dist/
 **/dist/
+**/brag-output/
+brag-output/
 
 # Local backups & archives
 quantiq - Copy/
@@ -32,6 +34,7 @@ npm-debug.log*
 yarn-debug.log*
 
 # OS / Editor files
+.agents/
 .DS_Store
 Thumbs.db
 .vscode/

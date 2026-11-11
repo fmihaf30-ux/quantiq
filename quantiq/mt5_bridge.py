@@ -10,6 +10,7 @@ import re
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 import urllib.parse
+import urllib.request
 import MetaTrader5 as mt5
 
 PORT = 8000
@@ -91,6 +92,22 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(data).encode('utf-8'))
             return
 
+        elif path in ('/calendar', '/api/forexfactory', '/events'):
+            try:
+                req = urllib.request.Request(
+                    "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                )
+                with urllib.request.urlopen(req, timeout=4) as response:
+                    raw = response.read()
+                    self._set_headers(200)
+                    self.wfile.write(raw)
+                    return
+            except Exception as e:
+                self._set_headers(502)
+                self.wfile.write(json.dumps({"error": f"Failed to fetch calendar: {e}"}).encode('utf-8'))
+                return
+
         elif path in ('/account', '/account-information'):
             acc = mt5.account_info()
             if not acc:
@@ -164,24 +181,40 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
             return
 
         elif path == '/prices':
-            symbols = ['XAUUSD', 'EURUSD', 'GBPUSD', 'BTCUSD', 'US30', 'USDJPY', 'NAS100']
+            query = urllib.parse.parse_qs(parsed_url.query)
+            raw_syms = query.get('symbols', [''])[0]
+            if raw_syms:
+                symbols = [s.strip().upper().replace('/', '') for s in raw_syms.split(',') if s.strip()]
+            else:
+                symbols = [
+                    'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'USDCAD', 'AUDUSD', 'NZDUSD', 'USDCHF',
+                    'GBPJPY', 'EURJPY', 'EURGBP', 'XAGUSD', 'USOIL', 'US30', 'NAS100', 'SPX500', 'GER40', 'BTCUSD', 'ETHUSD'
+                ]
+            fallback_map = {
+                'XAUUSD': 4142.20, 'XAGUSD': 34.15, 'EURUSD': 1.1212, 'GBPUSD': 1.3305,
+                'USDJPY': 153.40, 'USDCHF': 0.8640, 'AUDUSD': 0.6720, 'USDCAD': 1.3790,
+                'NZDUSD': 0.6080, 'GBPJPY': 204.10, 'EURJPY': 171.95, 'EURGBP': 0.8428,
+                'USOIL': 71.40, 'UKOIL': 75.10, 'BTCUSD': 81950.0, 'ETHUSD': 2840.0,
+                'SOLUSD': 188.50, 'US30': 42850.0, 'NAS100': 20340.0, 'SPX500': 5860.0, 'GER40': 19480.0
+            }
             prices = {}
             for sym in symbols:
                 broker_sym = get_symbol_name(sym)
                 tick = mt5.symbol_info_tick(broker_sym)
-                if tick:
+                if tick and (tick.bid > 0 or tick.ask > 0):
+                    bid = tick.bid if tick.bid > 0 else tick.ask
+                    ask = tick.ask if tick.ask > 0 else tick.bid
                     prices[sym] = {
                         "symbol": sym,
                         "brokerSymbol": broker_sym,
-                        "bid": tick.bid,
-                        "ask": tick.ask,
-                        "price": (tick.bid + tick.ask) / 2.0,
-                        "spread": tick.ask - tick.bid,
+                        "bid": bid,
+                        "ask": ask,
+                        "price": (bid + ask) / 2.0,
+                        "spread": abs(ask - bid),
                         "time": tick.time
                     }
                 else:
-                    # Fallback to realistic current live market quotes
-                    fb_price = 4142.20 if 'XAU' in sym else (81950.0 if 'BTC' in sym else (1.1212 if 'EUR' in sym else (1.3305 if 'GBP' in sym else 42850.0)))
+                    fb_price = fallback_map.get(sym, 1.0000)
                     prices[sym] = {
                         "symbol": sym,
                         "brokerSymbol": broker_sym,
@@ -325,7 +358,7 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
             volume = float(payload.get('volume', 0.01))
             sl = float(payload.get('stopLoss', payload.get('sl', 0)))
             tp = float(payload.get('takeProfit', payload.get('tp', 0)))
-            comment = str(payload.get('comment', 'Pipnex AI Trish Execution'))
+            comment = str(payload.get('comment', 'Quantiq AI Trish Execution'))
 
             broker_sym = get_symbol_name(symbol)
             tick = mt5.symbol_info_tick(broker_sym)
@@ -540,7 +573,7 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
                 "price": price,
                 "deviation": 20,
                 "magic": 888999,
-                "comment": f"Pipnex AI {'Partial' if close_vol < pos.volume else 'Full'} Close",
+                "comment": f"Quantiq AI {'Partial' if close_vol < pos.volume else 'Full'} Close",
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": mt5.ORDER_FILLING_IOC,
             }
@@ -580,7 +613,7 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
 
 def run():
     print("=" * 60)
-    print(" PIPNEX AI / QUANTIQ DIRECT METATRADER 5 BRIDGE")
+    print(" QUANTIQ DIRECT METATRADER 5 BRIDGE")
     print(" Connecting directly to local running MT5 (terminal64.exe)...")
     print("=" * 60)
 

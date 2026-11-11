@@ -1,6 +1,6 @@
 // ============================================================================
-// liquidity.ts — Pipnex Liquidity Engine
-// Reconstructed from Pipnex Trade Lens Specification
+// liquidity.ts — Quantiq Liquidity Engine
+// Reconstructed from Quantiq Trade Lens Specification
 //
 // Detects Equal Highs (EQH) / Buy-Side Liquidity (BSL) and
 // Equal Lows (EQL) / Sell-Side Liquidity (SSL) via tolerance clustering,

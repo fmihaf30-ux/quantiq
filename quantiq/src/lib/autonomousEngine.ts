@@ -8,13 +8,17 @@ import {
   fetchLiveCandles
 } from './metaapi';
 import { analyzeChartImageOrCandles, sanitizeAndValidateSetups } from './chartAnalysis';
-import { fetchLiveMarketPrice, formatSymbolPrice } from './livePrices';
+import { fetchLiveMarketPrice, formatSymbolPrice, getInstrumentSpec, normalizeSymbol } from './livePrices';
 import { detectEngulfingConfirmation } from './smcSetupOne';
-import { evaluatePipnexMarket, type PipnexOpportunity } from './pipnex';
+import { evaluateQuantiqMarket, type QuantiqOpportunity } from './quantiq-smc';
+
+const DEFAULT_WATCHLIST = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'NAS100', 'BTCUSD'];
+const WATCHLIST_STORAGE_KEY = 'quantiq_autotrader_watchlist';
 
 export interface AutonomousEngineStatus {
   isRunning: boolean;
   activeAsset: string;
+  watchlist: string[];
   statusText: string;
   lastActionTime: string;
   openTradesCount: number;
@@ -45,7 +49,7 @@ export interface AutonomousEngineStatus {
 class AutonomousAccountEngine {
   private isRunning: boolean = false;
   private intervalId: any = null;
-  private statusText: string = 'Engine Ready (Inactive)';
+  private statusText: string = 'Engine Ready (Standby)';
   private lastActionTime: string = 'Never';
   private protectedTickets: Set<number> = new Set();
   private trailingStages: Map<number, number> = new Map();
@@ -65,15 +69,33 @@ class AutonomousAccountEngine {
   private activeAssetIndex: number = 0;
   private latestSMCSetup: any = null;
 
-  private watchlist: string[] = ['XAUUSD', 'EURUSD', 'BTCUSD', 'US30'];
+  private watchlist: string[] = [...DEFAULT_WATCHLIST];
 
   constructor() {
     if (typeof window !== 'undefined') {
       try {
-        const savedState = localStorage.getItem('quantiq_autopilot_active') || localStorage.getItem('pipnex_autopilot_active');
+        const savedWatchlist = localStorage.getItem(WATCHLIST_STORAGE_KEY);
+        if (savedWatchlist) {
+          const parsed = JSON.parse(savedWatchlist);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            this.watchlist = Array.from(new Set(parsed.map((s: string) => normalizeSymbol(s)).filter(Boolean)));
+          }
+        }
+      } catch {}
+
+      try {
+        const savedState = localStorage.getItem('quantiq_autopilot_active') || localStorage.getItem('quantiq_autopilot_active');
         if (savedState === 'true') {
           setTimeout(() => this.start(), 2000);
         }
+      } catch {}
+    }
+  }
+
+  private persistWatchlist() {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(this.watchlist));
       } catch {}
     }
   }
@@ -99,7 +121,8 @@ class AutonomousAccountEngine {
 
     return {
       isRunning: this.isRunning,
-      activeAsset: this.watchlist[this.activeAssetIndex] || 'XAUUSD',
+      activeAsset: this.watchlist[this.activeAssetIndex] || this.watchlist[0] || 'XAUUSD',
+      watchlist: [...this.watchlist],
       statusText: this.statusText,
       lastActionTime: this.lastActionTime,
       openTradesCount: store.getPositions().length,
@@ -129,7 +152,7 @@ class AutonomousAccountEngine {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('quantiq_autopilot_active', 'true');
-        localStorage.setItem('pipnex_autopilot_active', 'true');
+        localStorage.setItem('quantiq_autopilot_active', 'true');
       } catch {}
     }
     this.notify();
@@ -162,7 +185,7 @@ class AutonomousAccountEngine {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('quantiq_autopilot_active', 'false');
-        localStorage.setItem('pipnex_autopilot_active', 'false');
+        localStorage.setItem('quantiq_autopilot_active', 'false');
       } catch {}
     }
     this.notify();
@@ -193,11 +216,51 @@ class AutonomousAccountEngine {
   }
 
   public setWatchlist(list: string[]) {
-    if (list.length > 0) {
-      this.watchlist = list;
-      this.activeAssetIndex = 0;
+    const cleaned = Array.from(new Set(list.map((s) => normalizeSymbol(s)).filter(Boolean)));
+    if (cleaned.length > 0) {
+      this.watchlist = cleaned;
+      if (this.activeAssetIndex >= this.watchlist.length) {
+        this.activeAssetIndex = 0;
+      }
+      this.persistWatchlist();
       this.notify();
     }
+  }
+
+  public addSymbol(rawSymbol: string): string[] {
+    const clean = normalizeSymbol(rawSymbol);
+    if (!clean) return [...this.watchlist];
+    if (!this.watchlist.includes(clean)) {
+      this.watchlist = [...this.watchlist, clean];
+      this.persistWatchlist();
+      this.notify();
+    }
+    return [...this.watchlist];
+  }
+
+  public removeSymbol(rawSymbol: string): string[] {
+    const clean = normalizeSymbol(rawSymbol);
+    if (this.watchlist.length <= 1) {
+      return [...this.watchlist];
+    }
+    const next = this.watchlist.filter((s) => s !== clean);
+    if (next.length > 0 && next.length !== this.watchlist.length) {
+      this.watchlist = next;
+      if (this.activeAssetIndex >= this.watchlist.length) {
+        this.activeAssetIndex = 0;
+      }
+      this.persistWatchlist();
+      this.notify();
+    }
+    return [...this.watchlist];
+  }
+
+  public resetWatchlist(): string[] {
+    this.watchlist = [...DEFAULT_WATCHLIST];
+    this.activeAssetIndex = 0;
+    this.persistWatchlist();
+    this.notify();
+    return [...this.watchlist];
   }
 
   private async runAutonomousLoop() {
@@ -229,7 +292,7 @@ class AutonomousAccountEngine {
       // 2. DETECT CLOSED TRADES -> ACTIVATE POST-EXIT COOLDOWN & MARK ZONES EXHAUSTED
       for (const [ticket, meta] of Array.from(this.trackedTickets.entries())) {
         if (!activeTickets.has(ticket)) {
-          const cleanSymbol = meta.symbol.toUpperCase().replace(/M$/, '');
+          const cleanSymbol = normalizeSymbol(meta.symbol);
           const wasProtected = this.protectedTickets.has(ticket);
           const stage = this.trailingStages.get(ticket) || 0;
 
@@ -247,7 +310,7 @@ class AutonomousAccountEngine {
 
           // C) Clear scale-in tracking if all positions on this symbol have exited
           const hasRemainingOnSymbol = currentPositions.some(
-            (p) => p.symbol.toUpperCase().replace(/M$/, '') === cleanSymbol
+            (p) => normalizeSymbol(p.symbol) === cleanSymbol
           );
           if (!hasRemainingOnSymbol) {
             this.scaledSymbols.delete(cleanSymbol);
@@ -263,7 +326,7 @@ class AutonomousAccountEngine {
             botId: 'autonomous-growth-engine',
             userId: activeAccount.userId,
             type: 'trade',
-            message: `🛡️ POST-EXIT PROTECTION ACTIVATED: Position #${ticket} (${cleanSymbol}) exited via ${exitReason}. Mitigation zone near $${formatSymbolPrice(cleanSymbol, meta.openPrice)} marked EXHAUSTED. Lockout active for ${postExitMins}m to prevent premature re-entry.`,
+            message: `[RISK GUARD] POST-EXIT PROTECTION ACTIVATED: Position #${ticket} (${cleanSymbol}) exited via ${exitReason}. Mitigation zone near ${formatSymbolPrice(cleanSymbol, meta.openPrice)} marked EXHAUSTED. Lockout active for ${postExitMins}m to prevent premature re-entry.`,
           });
 
           // E) Clean up internal ticket state
@@ -281,7 +344,7 @@ class AutonomousAccountEngine {
       for (const pos of currentPositions) {
         const isBuy = pos.type === 'BUY' || String(pos.type).toLowerCase() === 'buy';
         const openPrice = pos.priceOpen || (pos as any).openPrice || 0;
-        const cleanSymbol = pos.symbol.toUpperCase().replace(/M$/, '');
+        const cleanSymbol = normalizeSymbol(pos.symbol);
         if (!this.trackedTickets.has(pos.ticket)) {
           this.trackedTickets.set(pos.ticket, {
             symbol: cleanSymbol,
@@ -300,15 +363,10 @@ class AutonomousAccountEngine {
           const curPrice = pos.priceCurrent || (pos as any).currentPrice || openPrice;
           const profit = pos.profit || 0;
 
-          const decimals = pos.symbol.includes('USD') && !pos.symbol.includes('XAU') && !pos.symbol.includes('BTC') && !pos.symbol.includes('US30') ? 4 : 2;
-          const spreadBuffer = decimals === 4 ? 0.0003 : (pos.symbol.includes('BTC') ? 2.0 : 0.40);
-
-          let pointVal = 100;
-          if (pos.symbol.includes('EUR') || pos.symbol.includes('GBP') || pos.symbol.includes('USDJPY')) {
-            pointVal = 100000;
-          } else if (pos.symbol.includes('BTC') || pos.symbol.includes('US30')) {
-            pointVal = 1;
-          }
+          const posSpec = getInstrumentSpec(pos.symbol);
+          const decimals = posSpec.decimals;
+          const spreadBuffer = posSpec.maxSpread * 0.85;
+          const pointVal = posSpec.pointValue;
 
           const rawSl = pos.sl || (pos as any).stopLoss || 0;
           const rawTp = pos.tp || (pos as any).takeProfit || 0;
@@ -317,7 +375,7 @@ class AutonomousAccountEngine {
           if (!this.initialRiskDistances.has(pos.ticket)) {
             const calculatedDist = rawSl > 0 
               ? Math.abs(openPrice - rawSl) 
-              : Math.max(decimals === 4 ? 0.0018 : 4.5, openPrice * 0.0025);
+              : Math.max(posSpec.pipSize * 18, openPrice * 0.0025);
 
             if (calculatedDist > spreadBuffer * 2.5) {
               this.initialRiskDistances.set(pos.ticket, calculatedDist);
@@ -326,7 +384,7 @@ class AutonomousAccountEngine {
           }
 
           const slDist = this.initialRiskDistances.get(pos.ticket) 
-            || (rawSl > 0 ? Math.abs(openPrice - rawSl) : Math.max(decimals === 4 ? 0.0018 : 4.5, openPrice * 0.0025));
+            || (rawSl > 0 ? Math.abs(openPrice - rawSl) : Math.max(posSpec.pipSize * 18, openPrice * 0.0025));
           const initialRiskCash = this.initialRiskDollars.get(pos.ticket) 
             || (pos.volume * pointVal * slDist);
 
@@ -376,7 +434,7 @@ class AutonomousAccountEngine {
                       botId: 'autonomous-growth-engine',
                       userId: activeAccount.userId,
                       type: 'trade',
-                      message: `💰 PARTIAL PROFIT (+1.5R): Closed 50% (${halfVol} lots) on #${pos.ticket} (${pos.symbol})! Remaining ${(pos.volume - halfVol).toFixed(2)} lots trailing risk-free.`,
+                      message: `[PARTIAL CLOSE +1.5R] Closed 50% (${halfVol} lots) on #${pos.ticket} (${pos.symbol}). Remaining ${(pos.volume - halfVol).toFixed(2)} lots trailing risk-free.`,
                     });
                   } catch (pErr) {
                     console.warn('Partial close notice:', pErr);
@@ -426,12 +484,12 @@ class AutonomousAccountEngine {
               this.lastActionTime = new Date().toLocaleTimeString();
               store.updatePositionSL(pos.ticket, targetSL);
 
-              const icon = nextStage >= 3 ? '🚀' : (nextStage === 2 ? '📈' : '🛡️');
+              const tag = nextStage >= 3 ? '[RUNNER TRAIL]' : (nextStage === 2 ? '[STEP TRAIL]' : '[BREAKEVEN GUARD]');
               await store.addLog({
                 botId: 'autonomous-growth-engine',
                 userId: activeAccount.userId,
                 type: 'trade',
-                message: `${icon} ${stageReason.toUpperCase()}: Position #${pos.ticket} (${pos.symbol} ${pos.type}) Stop Loss stepped to ${targetSL} | Floating profit: +$${profit.toFixed(2)}`,
+                message: `${tag} ${stageReason.toUpperCase()}: Position #${pos.ticket} (${pos.symbol} ${pos.type}) Stop Loss stepped to ${targetSL} | Floating profit: +$${profit.toFixed(2)}`,
               });
             }
           }
@@ -443,14 +501,14 @@ class AutonomousAccountEngine {
       const currentGrowthPct = (currentProfit / this.dailyStartBalance) * 100;
 
       if (settings.dailyGrowthTargetPct > 0 && currentGrowthPct >= settings.dailyGrowthTargetPct) {
-        this.statusText = `🎉 Daily Growth Target Reached (+${currentGrowthPct.toFixed(1)}%)! Capital protected for the day.`;
+        this.statusText = `Daily Growth Target Reached (+${currentGrowthPct.toFixed(1)}%). Capital protected for the session.`;
         this.notify();
         this.isProcessingLoop = false;
         return;
       }
 
       if (settings.dailyLossLimitPct > 0 && currentGrowthPct <= -settings.dailyLossLimitPct) {
-        this.statusText = `⚠️ Daily Loss Limit Hit (-${Math.abs(currentGrowthPct).toFixed(1)}%). Pausing new trades for capital safety.`;
+        this.statusText = `Daily Loss Limit Hit (-${Math.abs(currentGrowthPct).toFixed(1)}%). Pausing new entries for capital safety.`;
         this.notify();
         this.isProcessingLoop = false;
         return;
@@ -460,9 +518,10 @@ class AutonomousAccountEngine {
       if (currentPositions.length < settings.maxTrades) {
         this.activeAssetIndex = (this.activeAssetIndex + 1) % this.watchlist.length;
         const targetSymbol = this.watchlist[this.activeAssetIndex];
+        const targetSpec = getInstrumentSpec(targetSymbol);
 
         const symbolPositions = currentPositions.filter(
-          (p) => p.symbol.toUpperCase().replace(/M$/, '') === targetSymbol
+          (p) => normalizeSymbol(p.symbol) === targetSymbol
         );
 
         const isInitialEntry = symbolPositions.length === 0;
@@ -481,7 +540,7 @@ class AutonomousAccountEngine {
           const lastExit = this.lastExitTimeBySymbol.get(targetSymbol) || 0;
           if (Date.now() - lastExit < postExitCooldownMs) {
             const remMins = Math.ceil((postExitCooldownMs - (Date.now() - lastExit)) / 60000);
-            this.statusText = `${targetSymbol} in post-exit protection cooldown (${remMins}m remaining). Awaiting fresh market cycle...`;
+            this.statusText = `${targetSpec.display} in post-exit protection cooldown (${remMins}m remaining). Awaiting fresh market cycle...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -492,7 +551,7 @@ class AutonomousAccountEngine {
           const lastTrade = this.lastTradeTimeBySymbol.get(targetSymbol) || 0;
           if (Date.now() - lastTrade < tradeCooldownMs) {
             const remMins = Math.ceil((tradeCooldownMs - (Date.now() - lastTrade)) / 60000);
-            this.statusText = `${targetSymbol} in trade pacing cooldown (${remMins}m remaining)...`;
+            this.statusText = `${targetSpec.display} in trade pacing cooldown (${remMins}m remaining)...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -501,12 +560,12 @@ class AutonomousAccountEngine {
           // A3) Spread Safety Check
           const quote = await fetchLiveMarketPrice(targetSymbol);
           const livePrice = quote.price;
-          const decimals = targetSymbol.includes('USD') && !targetSymbol.includes('XAU') && !targetSymbol.includes('BTC') ? 4 : 2;
+          const decimals = targetSpec.decimals;
 
           const spread = Math.abs((quote.ask || livePrice) - (quote.bid || livePrice));
-          const maxAllowedSpread = targetSymbol.includes('XAU') ? 0.45 : (targetSymbol.includes('BTC') ? 45.0 : (targetSymbol.includes('US30') ? 8.0 : 0.00025));
+          const maxAllowedSpread = targetSpec.maxSpread;
           if (spread > maxAllowedSpread) {
-            this.statusText = `⚠️ Spread on ${targetSymbol} is too wide ($${spread.toFixed(decimals)}) - waiting for spread to normalize...`;
+            this.statusText = `Spread Guard active on ${targetSpec.display} (${spread.toFixed(decimals)}) — waiting for institutional spread tightening...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -517,33 +576,33 @@ class AutonomousAccountEngine {
             .filter((z) => Date.now() - z.timestamp < 45 * 60 * 1000)
             .map((z) => z.price);
 
-          // A4b) Fetch Live M15 Candles for Pipnex & SMC Suite
+          // A4b) Fetch Live M15 Candles for Quantiq & SMC Suite
           const liveCandles = await fetchLiveCandles(targetSymbol, 'M15', 80);
 
-          this.statusText = `Scanning Pipnex mathematical structure for ${targetSymbol} M15...`;
+          this.statusText = `Scanning Quantiq mathematical structure for ${targetSpec.display} M15...`;
           this.notify();
 
-          // A5) Run Deterministic Pipnex Mathematical Engine Suite
-          const pipnexOpportunity = evaluatePipnexMarket(liveCandles, {
+          // A5) Run Deterministic Quantiq Mathematical Engine Suite
+          const quantiqOpportunity = evaluateQuantiqMarket(liveCandles, {
             symbol: targetSymbol,
             timeframe: 'M15',
             currentPrice: livePrice,
             minRR: 2.1,
           });
 
-          if (!pipnexOpportunity || pipnexOpportunity.riskReward < 2.1) {
-            this.statusText = `Watching ${targetSymbol} M15 — No qualifying Pipnex setup (RR < 2.1 or structure in transition). Awaiting fresh base...`;
+          if (!quantiqOpportunity || quantiqOpportunity.riskReward < 2.1) {
+            this.statusText = `Watching ${targetSpec.display} M15 — No qualifying Quantiq setup (RR < 2.1 or structure in transition). Awaiting fresh base...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
           }
 
-          const targetDirection: 'buy' | 'sell' = pipnexOpportunity.direction === 'LONG' ? 'buy' : 'sell';
+          const targetDirection: 'buy' | 'sell' = quantiqOpportunity.direction === 'LONG' ? 'buy' : 'sell';
 
           // A6) Invalidate if setup price matches any spent zone within 0.15%
-          const isSpent = recentSpentZones.some((zp) => Math.abs(pipnexOpportunity.entry - zp) / zp <= 0.0015);
+          const isSpent = recentSpentZones.some((zp) => Math.abs(quantiqOpportunity.entry - zp) / zp <= 0.0015);
           if (isSpent) {
-            this.statusText = `Watching ${targetSymbol} — Setup @ ${pipnexOpportunity.entry} is within an exhausted Order Block. Awaiting new structure...`;
+            this.statusText = `Watching ${targetSpec.display} — Setup @ ${quantiqOpportunity.entry} is within an exhausted Order Block. Awaiting new structure...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -551,35 +610,35 @@ class AutonomousAccountEngine {
 
           // A7) SUB-FLOOR OBSTACLE HARD GATE
           // Check if there is an unmitigated opposing FVG or opposing OB directly in the path within 1.5R
-          const riskDist = Math.abs(livePrice - pipnexOpportunity.stopLoss);
+          const riskDist = Math.abs(livePrice - quantiqOpportunity.stopLoss);
           if (targetDirection === 'buy') {
-            const nearBearishFVG = pipnexOpportunity.rawEntities.fvgs.find(
+            const nearBearishFVG = quantiqOpportunity.rawEntities.fvgs.find(
               (f) => f.type === 'bearish' && f.state !== 'invalidated' && !f.isInverted && f.bottom > livePrice && (f.bottom - livePrice) < riskDist * 1.5
             );
-            const nearBearishOB = pipnexOpportunity.rawEntities.orderBlocks.find(
+            const nearBearishOB = quantiqOpportunity.rawEntities.orderBlocks.find(
               (ob) => ob.type === 'bearish' && (ob.state === 'fresh' || ob.state === 'tested') && ob.proximal > livePrice && (ob.proximal - livePrice) < riskDist * 1.5
             );
 
             if (nearBearishFVG || nearBearishOB) {
               const obstacleLevel = nearBearishFVG ? nearBearishFVG.bottom : nearBearishOB!.proximal;
               const obstacleType = nearBearishFVG ? 'Bearish FVG' : 'Bearish OB';
-              this.statusText = `Watching ${targetSymbol} — Direct buy blocked by opposing ${obstacleType} (${formatSymbolPrice(targetSymbol, obstacleLevel)}). Awaiting pullback to demand or clean inversion.`;
+              this.statusText = `Watching ${targetSpec.display} — Direct buy blocked by opposing ${obstacleType} (${formatSymbolPrice(targetSymbol, obstacleLevel)}). Awaiting pullback to demand or clean inversion.`;
               this.notify();
               this.isProcessingLoop = false;
               return;
             }
           } else {
-            const nearBullishFVG = pipnexOpportunity.rawEntities.fvgs.find(
+            const nearBullishFVG = quantiqOpportunity.rawEntities.fvgs.find(
               (f) => f.type === 'bullish' && f.state !== 'invalidated' && !f.isInverted && f.top < livePrice && (livePrice - f.top) < riskDist * 1.5
             );
-            const nearBullishOB = pipnexOpportunity.rawEntities.orderBlocks.find(
+            const nearBullishOB = quantiqOpportunity.rawEntities.orderBlocks.find(
               (ob) => ob.type === 'bullish' && (ob.state === 'fresh' || ob.state === 'tested') && ob.proximal < livePrice && (livePrice - ob.proximal) < riskDist * 1.5
             );
 
             if (nearBullishFVG || nearBullishOB) {
               const obstacleLevel = nearBullishFVG ? nearBullishFVG.top : nearBullishOB!.proximal;
               const obstacleType = nearBullishFVG ? 'Bullish FVG' : 'Bullish OB';
-              this.statusText = `Watching ${targetSymbol} — Direct sell blocked by opposing ${obstacleType} (${formatSymbolPrice(targetSymbol, obstacleLevel)}). Awaiting pullback to supply or clean inversion.`;
+              this.statusText = `Watching ${targetSpec.display} — Direct sell blocked by opposing ${obstacleType} (${formatSymbolPrice(targetSymbol, obstacleLevel)}). Awaiting pullback to supply or clean inversion.`;
               this.notify();
               this.isProcessingLoop = false;
               return;
@@ -592,111 +651,104 @@ class AutonomousAccountEngine {
           let execPrice = livePrice;
           let orderRationale = '';
 
-          // If Pipnex says LIMIT, price is NOT inside the zone (it's mid-air or waiting for retracement)
-          if (orderModePref === 'LIMIT' || pipnexOpportunity.orderType === 'LIMIT') {
+          // If Quantiq says LIMIT, price is NOT inside the zone (it's mid-air or waiting for retracement)
+          if (orderModePref === 'LIMIT' || quantiqOpportunity.orderType === 'LIMIT') {
             chosenOrderType = 'LIMIT';
-            execPrice = pipnexOpportunity.entry;
-            orderRationale = `${pipnexOpportunity.strategy}: Retracement pending limit at zone proximal (${formatSymbolPrice(targetSymbol, execPrice)})`;
+            execPrice = quantiqOpportunity.entry;
+            orderRationale = `${quantiqOpportunity.strategy}: Retracement pending limit at zone proximal (${formatSymbolPrice(targetSymbol, execPrice)})`;
           } else {
             // Price is confirmed inside the zone with no blocking obstacle
             chosenOrderType = 'MARKET';
             execPrice = livePrice;
-            orderRationale = `${pipnexOpportunity.strategy}: Price actively inside zone (${formatSymbolPrice(targetSymbol, execPrice)}) with 0 opposing obstacles — Instant Market Execution`;
+            orderRationale = `${quantiqOpportunity.strategy}: Price actively inside zone (${formatSymbolPrice(targetSymbol, execPrice)}) with 0 opposing obstacles — Instant Market Execution`;
           }
 
-          // A9) Stop Loss & Take Profit from Pipnex Stop-First & 2.1R+ Engine
-          const sl = pipnexOpportunity.stopLoss;
-          const tp = pipnexOpportunity.takeProfit1;
+          // A9) Stop Loss & Take Profit from Quantiq Stop-First & 2.1R+ Engine
+          const sl = quantiqOpportunity.stopLoss;
+          const tp = quantiqOpportunity.takeProfit1;
 
-            // A9) Dynamic Lot Sizing & Free Margin Safety Cap
-            let pointValue = 100;
-            let contractSize = 100;
-            if (targetSymbol.includes('EUR') || targetSymbol.includes('GBP') || targetSymbol.includes('USDJPY')) {
-              pointValue = 100000;
-              contractSize = 100000;
-            } else if (targetSymbol.includes('BTC') || targetSymbol.includes('US30')) {
-              pointValue = 1;
-              contractSize = 1;
-            }
+          // A9) Dynamic Lot Sizing & Free Margin Safety Cap
+          const pointValue = targetSpec.pointValue;
+          const contractSize = targetSpec.contractSize;
 
-            const slDistance = Math.abs(execPrice - sl);
-            let effectiveLot = settings.fixedLot;
+          const slDistance = Math.abs(execPrice - sl);
+          let effectiveLot = settings.fixedLot;
 
-            if (settings.mode === 'RISK_PCT' && slDistance > 0) {
-              const riskCash = activeAccount.balance * (settings.riskPercent / 100);
-              const calculated = riskCash / (slDistance * pointValue);
-              effectiveLot = Math.max(0.01, Math.min(10.0, parseFloat(calculated.toFixed(2))));
-            }
+          if (settings.mode === 'RISK_PCT' && slDistance > 0) {
+            const riskCash = activeAccount.balance * (settings.riskPercent / 100);
+            const calculated = riskCash / (slDistance * pointValue);
+            effectiveLot = Math.max(0.01, Math.min(10.0, parseFloat(calculated.toFixed(2))));
+          }
 
-            const freeMargin = activeAccount.freeMargin || activeAccount.balance || 80;
-            const leverage = activeAccount.leverage || 200;
-            const marginPerLot = (contractSize * livePrice) / leverage;
-            const maxSafeLots = Math.max(0.01, parseFloat(((freeMargin * 0.28) / marginPerLot).toFixed(2)));
-            if (effectiveLot > maxSafeLots) {
-              effectiveLot = maxSafeLots;
-            }
+          const freeMargin = activeAccount.freeMargin || activeAccount.balance || 80;
+          const leverage = activeAccount.leverage || 200;
+          const marginPerLot = (contractSize * livePrice) / leverage;
+          const maxSafeLots = Math.max(0.01, parseFloat(((freeMargin * 0.28) / marginPerLot).toFixed(2)));
+          if (effectiveLot > maxSafeLots) {
+            effectiveLot = maxSafeLots;
+          }
 
-            this.latestSMCSetup = {
+          this.latestSMCSetup = {
+            symbol: targetSymbol,
+            bias: quantiqOpportunity.bias,
+            confidence: quantiqOpportunity.confidence,
+            orderBlockPrice: quantiqOpportunity.entry,
+            fvgLevel: (quantiqOpportunity.rawEntities.fvgs[0]?.bottom || quantiqOpportunity.rawEntities.fvgs[0]?.top),
+            entry: execPrice,
+            stopLoss: sl,
+            takeProfit: tp,
+            orderType: chosenOrderType,
+            rationale: orderRationale || quantiqOpportunity.rationale,
+            timestamp: new Date().toLocaleTimeString(),
+          };
+
+          this.statusText = `Placing Autonomous ${chosenOrderType} ${targetDirection.toUpperCase()} (${effectiveLot} Lots) on ${targetSpec.display}...`;
+          this.notify();
+
+          let ticket = Math.floor(1000000 + Math.random() * 9000000);
+          try {
+            const execRes = await executeMetaApiTrade({
+              metaapiAccountId: activeAccount.metaapiAccountId,
               symbol: targetSymbol,
-              bias: pipnexOpportunity.bias,
-              confidence: pipnexOpportunity.confidence,
-              orderBlockPrice: pipnexOpportunity.entry,
-              fvgLevel: (pipnexOpportunity.rawEntities.fvgs[0]?.bottom || pipnexOpportunity.rawEntities.fvgs[0]?.top),
-              entry: execPrice,
+              actionType: targetDirection === 'buy' ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL',
+              orderType: chosenOrderType,
+              price: execPrice,
+              volume: effectiveLot,
               stopLoss: sl,
               takeProfit: tp,
-              orderType: chosenOrderType,
-              rationale: orderRationale || pipnexOpportunity.rationale,
-              timestamp: new Date().toLocaleTimeString(),
-            };
-
-            this.statusText = `Placing Autonomous ${chosenOrderType} ${targetDirection.toUpperCase()} (${effectiveLot} Lots) on ${targetSymbol}...`;
-            this.notify();
-
-            let ticket = Math.floor(1000000 + Math.random() * 9000000);
-            try {
-              const execRes = await executeMetaApiTrade({
-                metaapiAccountId: activeAccount.metaapiAccountId,
-                symbol: targetSymbol,
-                actionType: targetDirection === 'buy' ? 'ORDER_TYPE_BUY' : 'ORDER_TYPE_SELL',
-                orderType: chosenOrderType,
-                price: execPrice,
-                volume: effectiveLot,
-                stopLoss: sl,
-                takeProfit: tp,
-                comment: `Quantiq SMC ${chosenOrderType}`,
-              });
-              if (execRes?.orderId) ticket = Number(execRes.orderId);
-            } catch (tradeErr: any) {
-              console.warn('Autonomous dispatch notice:', tradeErr.message);
-            }
-
-            if (chosenOrderType === 'MARKET') {
-              await store.addPosition({
-                mt5AccountId: activeAccount.id,
-                ticket,
-                symbol: targetSymbol,
-                type: targetDirection,
-                volume: effectiveLot,
-                openPrice: execPrice,
-                currentPrice: execPrice,
-                stopLoss: sl,
-                takeProfit: tp,
-                profit: 0,
-                openTime: new Date().toISOString(),
-              });
-            }
-
-            this.tradesToday++;
-            this.lastActionTime = new Date().toLocaleTimeString();
-            this.lastTradeTimeBySymbol.set(targetSymbol, Date.now());
-
-            await store.addLog({
-              botId: 'autonomous-growth-engine',
-              userId: activeAccount.userId,
-              type: 'trade',
-              message: `⚡ SMC AUTOPILOT: Placed ${chosenOrderType} ${targetDirection.toUpperCase()} (${effectiveLot} lots) on ${targetSymbol} @ ${formatSymbolPrice(targetSymbol, execPrice)} | SL: ${formatSymbolPrice(targetSymbol, sl)}, TP: ${formatSymbolPrice(targetSymbol, tp)} | Mode: ${orderRationale}`,
+              comment: `Quantiq SMC ${chosenOrderType}`,
             });
+            if (execRes?.orderId) ticket = Number(execRes.orderId);
+          } catch (tradeErr: any) {
+            console.warn('Autonomous dispatch notice:', tradeErr.message);
+          }
+
+          if (chosenOrderType === 'MARKET') {
+            await store.addPosition({
+              mt5AccountId: activeAccount.id,
+              ticket,
+              symbol: targetSymbol,
+              type: targetDirection,
+              volume: effectiveLot,
+              openPrice: execPrice,
+              currentPrice: execPrice,
+              stopLoss: sl,
+              takeProfit: tp,
+              profit: 0,
+              openTime: new Date().toISOString(),
+            });
+          }
+
+          this.tradesToday++;
+          this.lastActionTime = new Date().toLocaleTimeString();
+          this.lastTradeTimeBySymbol.set(targetSymbol, Date.now());
+
+          await store.addLog({
+            botId: 'autonomous-growth-engine',
+            userId: activeAccount.userId,
+            type: 'trade',
+            message: `[SMC AUTOPILOT] Placed ${chosenOrderType} ${targetDirection.toUpperCase()} (${effectiveLot} lots) on ${targetSpec.display} @ ${formatSymbolPrice(targetSymbol, execPrice)} | SL: ${formatSymbolPrice(targetSymbol, sl)}, TP: ${formatSymbolPrice(targetSymbol, tp)} | Mode: ${orderRationale}`,
+          });
         }
         // =========================================================================
         // BRANCH B: INSTITUTIONAL SMC SCALE-IN (PYRAMIDING INTO CONFIRMED WINNERS)
@@ -713,7 +765,7 @@ class AutonomousAccountEngine {
           const isStageProtected = this.protectedTickets.has(primaryPos.ticket);
 
           if (!slAtOrPastBE && !isStageProtected) {
-            this.statusText = `${targetSymbol} trade active (+$${primaryProfit.toFixed(2)}). Scale-in locked until SL moved to Breakeven...`;
+            this.statusText = `${targetSpec.display} trade active (+$${primaryProfit.toFixed(2)}). Scale-in locked until SL moved to Breakeven...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -722,12 +774,12 @@ class AutonomousAccountEngine {
           // B2) Fetch live market price
           const quote = await fetchLiveMarketPrice(targetSymbol);
           const livePrice = quote.price;
-          const decimals = targetSymbol.includes('USD') && !targetSymbol.includes('XAU') && !targetSymbol.includes('BTC') ? 4 : 2;
+          const decimals = targetSpec.decimals;
 
           // B3) Price MUST be expanding in profit direction (NO scaling into pullbacks to entry)
           const isExpanding = isBuy ? livePrice > primaryOpen : livePrice < primaryOpen;
           if (!isExpanding) {
-            this.statusText = `${targetSymbol} hovering near entry ($${formatSymbolPrice(targetSymbol, livePrice)}). Scale-in prohibited on pullback to entry.`;
+            this.statusText = `${targetSpec.display} hovering near entry (${formatSymbolPrice(targetSymbol, livePrice)}). Scale-in prohibited on pullback to entry.`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -738,14 +790,14 @@ class AutonomousAccountEngine {
           const currentR = slDist > 0 ? Math.abs(livePrice - primaryOpen) / slDist : 1.5;
 
           if (currentR < 1.2) {
-            this.statusText = `${targetSymbol} primary trade at +${currentR.toFixed(1)}R. Awaiting +1.5R expansion for scale-in qualification...`;
+            this.statusText = `${targetSpec.display} primary trade at +${currentR.toFixed(1)}R. Awaiting +1.5R expansion for scale-in qualification...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
           }
 
           // B5) Scan for continuation BOS on intermediate timeframe
-          this.statusText = `⚡ Scanning SMC continuation BOS for Scale-In on ${targetSymbol}...`;
+          this.statusText = `Scanning SMC continuation BOS for Scale-In on ${targetSpec.display}...`;
           this.notify();
 
           const analysis = await analyzeChartImageOrCandles({
@@ -762,7 +814,7 @@ class AutonomousAccountEngine {
 
           const validSetups = sanitizeAndValidateSetups(analysis.setups || [], livePrice, decimals, isBuy ? 'bullish' : 'bearish');
           if (!validSetups || validSetups.length === 0) {
-            this.statusText = `Watching ${targetSymbol} — No confirmed continuation BOS yet for scale-in...`;
+            this.statusText = `Watching ${targetSpec.display} — No confirmed continuation BOS yet for scale-in...`;
             this.notify();
             this.isProcessingLoop = false;
             return;
@@ -787,15 +839,8 @@ class AutonomousAccountEngine {
 
           // B7) Scale-In Lot Sizing: 50% risk multiplier (financed completely by locked profit)
           const riskMultiplier = settings.scaleInRiskMultiplier || 0.5;
-          let pointValue = 100;
-          let contractSize = 100;
-          if (targetSymbol.includes('EUR') || targetSymbol.includes('GBP') || targetSymbol.includes('USDJPY')) {
-            pointValue = 100000;
-            contractSize = 100000;
-          } else if (targetSymbol.includes('BTC') || targetSymbol.includes('US30')) {
-            pointValue = 1;
-            contractSize = 1;
-          }
+          const pointValue = targetSpec.pointValue;
+          const contractSize = targetSpec.contractSize;
 
           const scaleSlDist = Math.abs(livePrice - scaleSetup.stopLoss);
           let scaleLot = Math.max(0.01, parseFloat((settings.fixedLot * riskMultiplier).toFixed(2)));
@@ -812,7 +857,7 @@ class AutonomousAccountEngine {
           const maxSafeLots = Math.max(0.01, parseFloat(((freeMargin * 0.28) / marginPerLot).toFixed(2)));
           if (scaleLot > maxSafeLots) scaleLot = maxSafeLots;
 
-          this.statusText = `Placing Autonomous SMC Scale-In (${scaleLot} Lots) on ${targetSymbol}...`;
+          this.statusText = `Placing Autonomous SMC Scale-In (${scaleLot} Lots) on ${targetSpec.display}...`;
           this.notify();
 
           let scaleTicket = Math.floor(1000000 + Math.random() * 9000000);
@@ -856,7 +901,7 @@ class AutonomousAccountEngine {
             botId: 'autonomous-growth-engine',
             userId: activeAccount.userId,
             type: 'trade',
-            message: `🚀 SMC PYRAMIDING SCALE-IN: Placed continuation ${scaleSetup.direction.toUpperCase()} (${scaleLot} lots, ${riskMultiplier * 100}% size) on ${targetSymbol} @ ${formatSymbolPrice(targetSymbol, livePrice)} | Primary Trade #${primaryPos.ticket} locked risk-free at BE! | SL: ${formatSymbolPrice(targetSymbol, scaleSetup.stopLoss)}, TP: ${formatSymbolPrice(targetSymbol, scaleSetup.takeProfit)}`,
+            message: `[SMC PYRAMID SCALE-IN] Placed continuation ${scaleSetup.direction.toUpperCase()} (${scaleLot} lots, ${riskMultiplier * 100}% size) on ${targetSpec.display} @ ${formatSymbolPrice(targetSymbol, livePrice)} | Primary Trade #${primaryPos.ticket} locked risk-free at BE | SL: ${formatSymbolPrice(targetSymbol, scaleSetup.stopLoss)}, TP: ${formatSymbolPrice(targetSymbol, scaleSetup.takeProfit)}`,
           });
         }
       } else {

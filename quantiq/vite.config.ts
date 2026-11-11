@@ -8,6 +8,13 @@ export default defineConfig({
   server: {
     host: true,
     allowedHosts: true,
+    proxy: {
+      '/api/forexfactory': {
+        target: 'https://nfs.faireconomy.media',
+        changeOrigin: true,
+        rewrite: (path) => '/ff_calendar_thisweek.json',
+      },
+    },
   },
   resolve: {
     alias: {

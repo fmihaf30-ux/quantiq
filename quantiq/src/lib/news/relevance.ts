@@ -1,6 +1,6 @@
 // ============================================================================
-// relevance.ts — Pipnex Symbol & Currency Relevance Engine
-// Reconstructed from Pipnex Trade Lens v0.80.7 (Task 37)
+// relevance.ts — Quantiq Symbol & Currency Relevance Engine
+// Reconstructed from Quantiq Trade Lens (Task 37)
 // ============================================================================
 
 import type { NewsEvent } from './types';

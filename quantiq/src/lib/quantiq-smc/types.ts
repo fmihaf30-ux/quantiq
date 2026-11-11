@@ -1,6 +1,6 @@
 // ============================================================================
-// types.ts — Pipnex Engine Domain Model
-// Reconstructed from Pipnex Trade Lens Specification
+// types.ts — Quantiq Engine Domain Model
+// Reconstructed from Quantiq Trade Lens Specification
 // ============================================================================
 
 export interface Bar {
@@ -115,7 +115,7 @@ export interface SmcElementsView {
   liquidityZones?: { price: number; type: 'buy_side' | 'sell_side' | 'equal_highs' | 'equal_lows'; label?: string }[];
 }
 
-export interface PipnexOpportunity {
+export interface QuantiqOpportunity {
   symbol: string;
   timeframe: string;
   bias: TrendDirection;

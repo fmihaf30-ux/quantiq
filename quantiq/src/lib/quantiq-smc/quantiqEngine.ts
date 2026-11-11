@@ -1,6 +1,6 @@
 // ============================================================================
-// pipnexEngine.ts — Master Deterministic Pipnex Market Evaluation Engine
-// Reconstructed from Pipnex Trade Lens Specification
+// quantiqEngine.ts — Master Deterministic Quantiq Market Evaluation Engine
+// Reconstructed from Quantiq Trade Lens Specification
 //
 // Pipeline:
 // 1. Data Layer: Sanitize bars, compute Median Range & ATR-14.
@@ -22,7 +22,7 @@ import type {
   FairValueGap,
   LiquidityPool,
   RiskTargetResult,
-  PipnexOpportunity,
+  QuantiqOpportunity,
   SmcElementsView,
   TrendDirection,
 } from './types';
@@ -33,7 +33,7 @@ import { detectFairValueGaps } from './imbalance';
 import { detectLiquidityPools } from './liquidity';
 import { evaluateRiskAndTargets, UNIVERSAL_MIN_RR, ObjectiveCandidate } from './riskEngine';
 
-export interface EvaluatePipnexOptions {
+export interface EvaluateQuantiqOptions {
   symbol?: string;
   timeframe?: string;
   currentPrice?: number;
@@ -65,12 +65,12 @@ interface CandidateSetup {
 }
 
 /**
- * Runs the full Pipnex AI deterministic evaluation pipeline over a series of closed bars.
+ * Runs the full Quantiq AI deterministic evaluation pipeline over a series of closed bars.
  */
-export function evaluatePipnexMarket(
+export function evaluateQuantiqMarket(
   rawBars: Partial<Bar>[],
-  options: EvaluatePipnexOptions = {}
-): PipnexOpportunity | null {
+  options: EvaluateQuantiqOptions = {}
+): QuantiqOpportunity | null {
   const bars = sanitizeBars(rawBars);
   if (bars.length < 20) return null;
 
@@ -270,7 +270,7 @@ export function evaluatePipnexMarket(
         0.05 * 0.9;  // Confidence
 
       candidateSetups.push({
-        strategy: `Pipnex SMC: ${isBullish ? 'Demand / Bullish OB' : 'Supply / Bearish OB'}`,
+        strategy: `Quantiq SMC: ${isBullish ? 'Demand / Bullish OB' : 'Supply / Bearish OB'}`,
         direction,
         entryPrice,
         invalidationAnchor,
@@ -309,7 +309,7 @@ export function evaluatePipnexMarket(
       if (!riskResult.isTradable) continue;
 
       candidateSetups.push({
-        strategy: `Pipnex Liquidity: ${isBullishSweep ? 'SSL Sweep & Reclaim' : 'BSL Sweep & Reclaim'}`,
+        strategy: `Quantiq Liquidity: ${isBullishSweep ? 'SSL Sweep & Reclaim' : 'BSL Sweep & Reclaim'}`,
         direction,
         entryPrice,
         invalidationAnchor,
@@ -349,7 +349,7 @@ export function evaluatePipnexMarket(
         if (!riskResult.isTradable) continue;
 
         candidateSetups.push({
-          strategy: `Pipnex Imbalance: ${isBullish ? 'Bullish FVG' : 'Bearish FVG'}`,
+          strategy: `Quantiq Imbalance: ${isBullish ? 'Bullish FVG' : 'Bearish FVG'}`,
           direction,
           entryPrice,
           invalidationAnchor,
@@ -461,7 +461,7 @@ export function evaluatePipnexMarket(
       takeProfit3: fallbackRisk.takeProfit3,
       riskReward: fallbackRisk.riskReward,
       confidence: 0.72,
-      strategy: `Pipnex Structure Flow (${structuralBias.toUpperCase()})`,
+      strategy: `Quantiq Structure Flow (${structuralBias.toUpperCase()})`,
       rationale: `Market showing ${structuralBias} bias following recent ${latestBreak?.type ?? 'trend'}. Standing by for key Order Block mitigation.`,
       setupScore: 0.70,
       entryTime: lastBar.time,

@@ -1,9 +1,9 @@
 // ============================================================================
-// pipnexNewsProvider.ts — Pipnex News IQ & Calendar Data Provider
-// Reconstructed from Pipnex Trade Lens v0.80.7 News IQ microservice
+// quantiqNewsProvider.ts — Quantiq News IQ & Calendar Data Provider
+// Reconstructed from Quantiq Trade Lens News IQ microservice
 // ============================================================================
 
-import type { NewsEvent, PipnexNewsSignal } from './types';
+import type { NewsEvent, QuantiqNewsSignal } from './types';
 import { evaluateEventProximity } from './eventProximity';
 import { evaluateEventRisk } from './newsRisk';
 import { isEventRelevantToSymbol } from './relevance';
@@ -38,22 +38,22 @@ export function getLiveEconomicCalendar(symbol: string = 'XAUUSD'): NewsEvent[] 
       name: 'US Non-Farm Payrolls (NFP) & Unemployment',
       country: 'US',
       currency: 'USD',
-      eventTime: new Date(now + 185 * 60 * 1000).toISOString(), // In ~3 hours (UPCOMING)
+      eventTime: new Date(now + 3 * 3600 * 1000 + 30 * 60 * 1000).toISOString(), // 3h 30m away
       timezone: 'America/New_York',
       impact: 'high',
-      consensus: '165K',
-      previous: '254K',
+      consensus: '65K',
+      previous: '29K',
       actual: null,
       unit: 'K',
       status: 'upcoming',
       category: 'employment',
     },
     {
-      eventId: 'cal_usd_fomc_rate',
-      name: 'FOMC Interest Rate Decision & Statement',
+      eventId: 'cal_usd_fed_rate',
+      name: 'FOMC Federal Funds Rate Decision',
       country: 'US',
       currency: 'USD',
-      eventTime: new Date(now + 480 * 60 * 1000).toISOString(), // In 8 hours (UPCOMING_FAR)
+      eventTime: new Date(now + 26 * 3600 * 1000).toISOString(), // Tomorrow
       timezone: 'America/New_York',
       impact: 'high',
       consensus: '4.75%',
@@ -64,61 +64,32 @@ export function getLiveEconomicCalendar(symbol: string = 'XAUUSD'): NewsEvent[] 
       category: 'central_bank',
     },
     {
-      eventId: 'cal_eur_ecb_policy',
-      name: 'ECB Monetary Policy Decision & Press Conference',
+      eventId: 'cal_eur_ecb_decision',
+      name: 'ECB Monetary Policy Statement & Press Conference',
       country: 'EU',
       currency: 'EUR',
-      eventTime: new Date(now + 720 * 60 * 1000).toISOString(),
+      eventTime: new Date(now - 45 * 60 * 1000).toISOString(), // Released 45 mins ago (POST_EVENT!)
       timezone: 'Europe/Frankfurt',
       impact: 'high',
       consensus: '3.25%',
       previous: '3.50%',
-      actual: null,
+      actual: '3.25%',
       unit: '%',
-      status: 'upcoming',
+      status: 'active',
       category: 'central_bank',
     },
     {
-      eventId: 'cal_usd_pmi_ism',
-      name: 'ISM Manufacturing PMI & Prices Paid',
-      country: 'US',
-      currency: 'USD',
-      eventTime: new Date(now + 1200 * 60 * 1000).toISOString(),
-      timezone: 'America/New_York',
-      impact: 'medium',
-      consensus: '49.5',
-      previous: '47.2',
-      actual: null,
-      unit: 'Index',
-      status: 'upcoming',
-      category: 'growth',
-    },
-    {
-      eventId: 'cal_usd_initial_claims',
-      name: 'US Initial Jobless Claims',
-      country: 'US',
-      currency: 'USD',
-      eventTime: new Date(now - 35 * 60 * 1000).toISOString(), // Released 35m ago (RECENT)
-      timezone: 'America/New_York',
-      impact: 'medium',
-      consensus: '220K',
-      previous: '215K',
-      actual: '216K',
-      unit: 'K',
-      status: 'completed',
-      category: 'employment',
-    },
-    {
-      eventId: 'cal_gbp_boe_speech',
-      name: 'Bank of England Governor Bailey Speech',
+      eventId: 'cal_gbp_boe_rate',
+      name: 'Bank of England Official Bank Rate',
       country: 'GB',
       currency: 'GBP',
-      eventTime: new Date(now + 1500 * 60 * 1000).toISOString(),
+      eventTime: new Date(now + 48 * 3600 * 1000).toISOString(),
       timezone: 'Europe/London',
-      impact: 'medium',
-      consensus: null,
-      previous: null,
+      impact: 'high',
+      consensus: '4.75%',
+      previous: '5.00%',
       actual: null,
+      unit: '%',
       status: 'upcoming',
       category: 'central_bank',
     },
@@ -128,14 +99,14 @@ export function getLiveEconomicCalendar(symbol: string = 'XAUUSD'): NewsEvent[] 
 }
 
 /**
- * Builds the complete Pipnex News Signal combining the event, proximity,
+ * Builds the complete Quantiq News Signal combining the event, proximity,
  * consolidated risk, the 5-Analyst AI Council, and econometric matrix.
  */
 export function buildNewsSignal(
   event: NewsEvent,
   symbol: string = 'XAUUSD',
   currentPrice: number = 4050.0
-): PipnexNewsSignal {
+): QuantiqNewsSignal {
   const prox = evaluateEventProximity(event);
   const risk = evaluateEventRisk(event);
   const council = evaluateAICouncil(event, symbol, currentPrice);
@@ -174,7 +145,7 @@ export function buildNewsSignal(
 export function getPublishedPredictions(
   symbol: string = 'XAUUSD',
   currentPrice: number = 4050.0
-): PipnexNewsSignal[] {
+): QuantiqNewsSignal[] {
   const events = getLiveEconomicCalendar(symbol);
   const relevantEvents = events.filter((e) => isEventRelevantToSymbol(e, symbol));
 

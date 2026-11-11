@@ -1,21 +1,25 @@
 @echo off
-title Pipnex AI - Trading Platform Launcher
+title Quantiq AI - Trading Platform Launcher
 cd /d "%~dp0"
 
 echo ============================================================
-echo   PIPNEX AI TRADING PLATFORM
+echo   QUANTIQ AI TRADING PLATFORM
 echo   Starting local servers...
 echo ============================================================
 
 set PATH=C:\Program Files\nodejs;%PATH%
 
 echo 1. Starting MT5 Native Terminal Bridge (Port 8000)...
-start "Pipnex MT5 Bridge" cmd /k "C:\Users\ssegu\.local\bin\uv.exe run --python 3.11 --with MetaTrader5 python -u mt5_bridge.py"
+if exist ".venv\Scripts\python.exe" (
+    start "Quantiq MT5 Bridge" cmd /k ".venv\Scripts\python.exe -u mt5_bridge.py"
+) else (
+    start "Quantiq MT5 Bridge" cmd /k "C:\Users\ssegu\.local\bin\uv.exe run --python 3.11 --with MetaTrader5 python -u mt5_bridge.py"
+)
 
 timeout /t 2 /nobreak >nul
 
-echo 2. Starting Pipnex Web Application (Port 5173)...
-start "Pipnex Web Platform" cmd /k "npm run dev"
+echo 2. Starting Quantiq Web Application (Port 5173)...
+start "Quantiq Web Platform" cmd /k "npm run dev"
 
 timeout /t 3 /nobreak >nul
 

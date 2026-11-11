@@ -1,6 +1,6 @@
 // ============================================================================
-// aiCouncilEngine.ts — Pipnex 5-Analyst AI Council Engine
-// Reconstructed from Pipnex Trade Lens v0.80.7 (Phase 6X / newsPrediction.js)
+// aiCouncilEngine.ts — Quantiq 5-Analyst AI Council Engine
+// Reconstructed from Quantiq Trade Lens (Phase 6X / newsPrediction.js)
 //
 // Simulates an institutional committee composed of 5 specialized desks:
 // 1. Macro Economist Desk

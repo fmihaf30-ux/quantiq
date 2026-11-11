@@ -122,7 +122,7 @@ export const detectSwings = detectFractalSwings;
 
 /**
  * Evaluates market structure breaks (BOS vs CHOCH) on a strict candle-close basis.
- * Follows Pipnex ADR-0004:
+ * Follows Quantiq ADR-0004:
  * - Counter-trend boundary is ALWAYS evaluated first for CHOCH.
  * - Trend forms when two consecutive external swing labels agree (HH+HL -> bull, LH+LL -> bear).
  */

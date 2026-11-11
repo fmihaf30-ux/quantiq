@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { 
   getPublishedPredictions, 
-  type PipnexNewsSignal 
+  type QuantiqNewsSignal 
 } from '../lib/news';
 import { NewsSignalCard } from '../components/NewsSignalCard';
 
@@ -43,7 +43,7 @@ export const PulseSignalsPage: React.FC = () => {
   const [signals, setSignals] = useState<PulseSignal[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('ALL');
   const [activeCategory, setActiveCategory] = useState<'ALL' | 'TECHNICAL' | 'MACRO_NEWS'>('ALL');
-  const [macroSignals, setMacroSignals] = useState<PipnexNewsSignal[]>([]);
+  const [macroSignals, setMacroSignals] = useState<QuantiqNewsSignal[]>([]);
   const [isExecuting, setIsExecuting] = useState<string | null>(null);
   const [executingMacroId, setExecutingMacroId] = useState<string | null>(null);
   const accounts = store.getAccounts();
@@ -148,7 +148,7 @@ export const PulseSignalsPage: React.FC = () => {
     return () => clearInterval(interval);
   }, [selectedSymbol]);
 
-  const handleExecuteMacroTrade = async (sig: PipnexNewsSignal) => {
+  const handleExecuteMacroTrade = async (sig: QuantiqNewsSignal) => {
     if (!activeAccount) {
       alert('Please connect an MT5 account first.');
       return;
@@ -199,7 +199,7 @@ export const PulseSignalsPage: React.FC = () => {
         openTime: new Date().toISOString(),
       });
 
-      alert(`✅ Pipnex News IQ Trade Dispatched to MT5 (${activeAccount.broker})!\nTicket #${ticket}: ${sig.direction} 0.10 Lots on ${sig.symbol} @ ${entry}`);
+      alert(`✅ Quantiq News IQ Trade Dispatched to MT5 (${activeAccount.broker})!\nTicket #${ticket}: ${sig.direction} 0.10 Lots on ${sig.symbol} @ ${entry}`);
     } catch (err: any) {
       alert(`MT5 Execution Notice: ${err.message || 'Signal forwarded'}`);
     } finally {
@@ -286,11 +286,11 @@ export const PulseSignalsPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1c202a] pb-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold text-purple-400 uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-2 text-xs font-bold text-emerald-500 uppercase tracking-wider mb-1">
             <Radio className="h-4 w-4 animate-pulse" />
             <span>Real-Time Institutional SMC Radar</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-white">Quantiq Pulse Signals 💎</h1>
+          <h1 className="text-2xl font-display font-bold text-white">Quantiq Pulse Signals</h1>
           <p className="text-xs text-slate-400 mt-1">
             Autonomous market structure scanner tracking Order Blocks, Imbalances, and High-Probability Setups across top assets.
           </p>
@@ -365,7 +365,7 @@ export const PulseSignalsPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-[#c4f042]" />
               <h2 className="text-sm font-bold uppercase tracking-wider text-white">
-                Pipnex AI Macro News Signals & Council Voting ({macroSignals.length})
+                Quantiq AI Macro News Signals & Council Voting ({macroSignals.length})
               </h2>
             </div>
             <span className="text-xs text-slate-400">Task 37 Proximity Gated · 5-Desk Consensus</span>

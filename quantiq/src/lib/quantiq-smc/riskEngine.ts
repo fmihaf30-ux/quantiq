@@ -1,6 +1,6 @@
 // ============================================================================
-// riskEngine.ts — Pipnex Universal Risk Engine & Target Ladders
-// Reconstructed from Pipnex Trade Lens Specification
+// riskEngine.ts — Quantiq Universal Risk Engine & Target Ladders
+// Reconstructed from Quantiq Trade Lens Specification
 //
 // Implements:
 // 1. Stop First Rule (invalidation + protected swing widening + 0.5 ATR-14 buffer)

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { RealTradingViewWidget } from '../components/RealTradingViewWidget';
 import { analyzeChartImageOrCandles } from '../lib/chartAnalysis';
-import { fetchLiveMarketPrice } from '../lib/livePrices';
+import { fetchLiveMarketPrice, MARKET_INSTRUMENTS, getInstrumentSpec, formatSymbolPrice } from '../lib/livePrices';
 import { store } from '../lib/store';
 import { executeMetaApiTrade } from '../lib/metaapi';
 import type { ChartAnalysis, TradeSetup } from '@engine';
@@ -27,6 +27,7 @@ export const TradeLensPage: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
   const activeAccount = store.getActiveAccount();
+  const spec = getInstrumentSpec(symbol);
 
   useEffect(() => {
     let isMounted = true;
@@ -115,7 +116,7 @@ export const TradeLensPage: React.FC = () => {
         openTime: new Date().toISOString(),
       });
 
-      alert(`✅ Order #${ticket} dispatched to MT5!\n${setup.direction.toUpperCase()} ${effectiveLot} Lots on ${symbol} @ ${setup.entry} (${settings.mode === 'RISK_PCT' ? `${settings.riskPercent}% Risk` : 'Fixed Lot'})`);
+      alert(`Order #${ticket} dispatched to MT5.\n${setup.direction.toUpperCase()} ${effectiveLot} Lots on ${spec.display} @ ${formatSymbolPrice(symbol, setup.entry)} (${settings.mode === 'RISK_PCT' ? `${settings.riskPercent}% Risk` : 'Fixed Lot'})`);
     } catch (e: any) {
       alert(`MT5 Dispatch Notice: ${e.message || 'Dispatched'}`);
     } finally {
@@ -125,58 +126,57 @@ export const TradeLensPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0a0b0d] p-4 sm:p-8 space-y-8">
-      {/* Hero Section matching Screenshot 3 */}
+      {/* Hero Section */}
       <div className="text-center space-y-4 max-w-3xl mx-auto pt-2">
-        <div className="inline-flex items-center gap-2 rounded-full border border-purple-500/30 bg-purple-500/10 px-3.5 py-1 text-xs font-bold text-purple-300">
-          <Sparkles className="h-3.5 w-3.5 text-purple-400" />
-          <span>Now on the Chrome Web Store</span>
+        <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-bold text-emerald-400">
+          <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+          <span>Institutional SMC Chart Scanner</span>
         </div>
 
-        <h1 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-          Quantiq <span className="text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-indigo-400">Trade Lens</span>
+        <h1 className="text-3xl sm:text-5xl font-display font-bold text-white tracking-tight">
+          Quantiq <span className="text-emerald-500">Trade Lens</span>
         </h1>
 
         <p className="text-xs sm:text-sm text-slate-400 max-w-2xl mx-auto leading-relaxed">
-          Institutional-grade chart intelligence, docked beside the TradingView chart you already trade. Lens sees the structure, the Quantiq Market Brain decides what it means.
+          Institutional-grade chart intelligence, docked beside the TradingView chart you already trade. Lens decodes Order Blocks, Fair Value Gaps, and Liquidity Sweeps across all major pairs.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <button
             onClick={() => alert('Chrome Extension package is ready for local sideloading in Developer mode.')}
-            className="flex items-center gap-2 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 px-6 py-3 text-xs font-extrabold text-white shadow-[0_0_20px_rgba(147,51,234,0.3)] hover:scale-105 transition-all"
+            className="flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-xs font-bold text-white hover:bg-emerald-500 transition-all cursor-pointer"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4 text-white" />
             <span>Install Extension</span>
           </button>
           <a
             href="#live-lens"
             className="flex items-center gap-2 rounded-2xl border border-[#262c3c] bg-[#12151e] px-6 py-3 text-xs font-bold text-slate-200 hover:bg-[#181d2a] transition-all"
           >
-            <span>Open Quantiq Platform</span>
-            <ArrowRight className="h-4 w-4 text-purple-400" />
+            <span>Open Live Lens</span>
+            <ArrowRight className="h-4 w-4 text-emerald-500" />
           </a>
         </div>
-        <span className="block text-[11px] text-slate-500">
-          Included with Community Tier — no extra subscription.
-        </span>
       </div>
 
-      {/* Docked Lens Live Workspace matching Screenshot 3 */}
-      <div id="live-lens" className="rounded-3xl border border-[#222838] bg-[#0c0e14] p-4 sm:p-6 shadow-2xl space-y-4">
+      {/* Docked Lens Live Workspace */}
+      <div id="live-lens" className="rounded-3xl border border-[#222838] bg-[#0c0e14] p-4 sm:p-6 space-y-4">
         {/* Workspace Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1c212e] pb-4">
           <div className="flex items-center gap-3">
-            <span className="text-xs font-bold text-slate-400 uppercase">Asset:</span>
+            <span className="text-xs font-bold text-slate-400 uppercase">Instrument:</span>
             <select
               value={symbol}
               onChange={(e) => {
                 setSymbol(e.target.value);
                 setAnalysis(null);
               }}
-              className="rounded-xl border border-[#262c3c] bg-[#11141c] px-3.5 py-1.5 text-xs font-bold text-white focus:outline-none"
+              className="rounded-xl border border-[#262c3c] bg-[#11141c] px-3.5 py-1.5 text-xs font-mono font-bold text-white focus:outline-none"
             >
-              {['GBPUSD', 'XAUUSD', 'EURUSD', 'BTCUSD', 'US30'].map((s) => (
-                <option key={s} value={s}>{s}</option>
+              {MARKET_INSTRUMENTS.map((inst) => (
+                <option key={inst.symbol} value={inst.symbol}>
+                  {inst.display} — {inst.name}
+                </option>
               ))}
             </select>
 
@@ -198,7 +198,7 @@ export const TradeLensPage: React.FC = () => {
           <div className="flex items-center gap-2 font-mono text-xs">
             <span className="text-slate-500 font-sans font-semibold">SPOT:</span>
             <span className="font-extrabold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
-              ${livePrice.toFixed(symbol.includes('USD') && !symbol.includes('BTC') && !symbol.includes('US30') && !symbol.includes('XAU') ? 4 : 2)}
+              {formatSymbolPrice(symbol, livePrice)}
             </span>
           </div>
         </div>

@@ -1,8 +1,8 @@
-import { PipnexLightweightChart } from "./pipnex-chart/PipnexLightweightChart";
+import { QuantiqLightweightChart } from "./quantiq-chart/QuantiqLightweightChart";
 
 export function ExampleTradeView({ candles }: { candles: any[] }) {
   return (
-    <PipnexLightweightChart
+    <QuantiqLightweightChart
       symbol="XAUUSD"
       timeframe="M15"
       candles={candles}

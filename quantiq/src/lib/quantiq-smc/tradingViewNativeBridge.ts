@@ -1,8 +1,8 @@
 // ============================================================================
 // tradingViewNativeBridge.ts
-// Reconstructed from Pipnex Trade Lens v0.80.7 (`chartbridge.js` & `nativeShapeMap.js`)
+// Reconstructed from Quantiq Trade Lens v0.80.7 (`chartbridge.js` & `nativeShapeMap.js`)
 //
-// Shows how Pipnex injects the NATIVE TradingView Long/Short Position tool
+// Shows how Quantiq injects the NATIVE TradingView Long/Short Position tool
 // (`long_position` / `short_position`), rectangles, horizontal rays, and
 // Fibonacci retracements directly into a live TradingView chart instance
 // (`window.TradingViewApi.activeChart()`).

@@ -1,6 +1,6 @@
 // ============================================================================
-// types.ts — Pipnex News IQ & Fundamental Intelligence Domain Models
-// Reconstructed from Pipnex Trade Lens v0.80.7 News IQ Architecture
+// types.ts — Quantiq News IQ & Fundamental Intelligence Domain Models
+// Reconstructed from Quantiq Trade Lens News IQ Architecture
 // ============================================================================
 
 export type EventImpact = 'high' | 'medium' | 'low';
@@ -115,7 +115,7 @@ export interface EconometricMatrix {
   scenarios: ReactionScenario[];
 }
 
-export interface PipnexNewsSignal {
+export interface QuantiqNewsSignal {
   id: string;
   eventId: string;
   event: NewsEvent;

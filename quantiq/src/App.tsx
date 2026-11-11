@@ -11,13 +11,13 @@ import { SettingsPage } from './pages/SettingsPage';
 import { SupportPage } from './pages/SupportPage';
 import { MT5ConnectModal } from './components/MT5ConnectModal';
 import { store } from './lib/store';
-import { Server, Sparkles, Sun, Moon } from 'lucide-react';
+import { Server, Activity, Sun, Moon } from 'lucide-react';
 import { useTheme } from './context/ThemeContext';
 
 export const App: React.FC = () => {
   const location = useLocation();
   const { theme, toggleTheme } = useTheme();
-  const [accounts, setAccounts] = useState(store.getAccounts());
+  const [, setAccounts] = useState(store.getAccounts());
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const activeAccount = store.getActiveAccount();
 
@@ -27,45 +27,66 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  // For /ai-trading or /chart, hide the global sidebar if user wants the full desk view as in Screenshot 2
   const isAIDesk = location.pathname === '/ai-trading' || location.pathname === '/chart';
+  const isLight = theme === 'light';
+
+  const getPageLabel = (path: string) => {
+    if (path === '/' || path === '/dashboard' || path === '/overview') return 'Overview';
+    if (path === '/bots' || path === '/auto-trading' || path === '/manage-bots') return 'Autonomous Autotrader';
+    if (path === '/lens' || path === '/trade-lens') return 'Trade Lens SMC';
+    if (path === '/pulse-signals' || path === '/signals') return 'Pulse Signals';
+    if (path === '/upload-chart') return 'Chart Diagnostics';
+    return path.replace('/', '').replace('-', ' ');
+  };
 
   return (
-    <div className={`min-h-screen ${theme === 'light' ? 'bg-[#f8fafc] text-slate-800' : 'bg-[#07090e] text-slate-100'} flex font-sans`}>
-      {/* Quantiq Left Sidebar (Fixed on Desktop, unless full AI Desk) */}
+    <div
+      className={`min-h-screen flex font-sans ${
+        isLight ? 'bg-[#f4f6f9] text-slate-900' : 'bg-[#090b10] text-slate-100'
+      }`}
+    >
+      {/* Quantiq Left Sidebar */}
       {!isAIDesk && <Sidebar />}
 
       {/* Main Content Area */}
       <div className={`flex-1 flex flex-col min-w-0 ${!isAIDesk ? 'md:pl-64' : ''}`}>
-        {/* Top Header Bar (Only shown on pages other than full AI Desk) */}
+        {/* Top Header Bar */}
         {!isAIDesk && (
-          <header className={`sticky top-0 z-30 h-16 border-b ${theme === 'light' ? 'border-slate-200 bg-white/90' : 'border-[#181d28] bg-[#0c0f16]/90'} backdrop-blur-md px-4 sm:px-8 flex items-center justify-between`}>
-            <div className="flex items-center gap-2 pl-12 md:pl-0">
-              <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider hidden sm:inline">
-                Quantiq Terminal
+          <header
+            className={`sticky top-0 z-30 h-16 border-b backdrop-blur-md px-4 sm:px-8 flex items-center justify-between ${
+              isLight
+                ? 'border-slate-200/90 bg-white/90'
+                : 'border-[#181d28] bg-[#0b0d13]/90'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 pl-12 md:pl-0">
+              <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider hidden sm:inline">
+                Quantiq Desk
               </span>
-              <span className="text-slate-400 hidden sm:inline">/</span>
-              <span className={`text-xs font-extrabold uppercase tracking-wide ${theme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
-                {location.pathname === '/' || location.pathname === '/dashboard' || location.pathname === '/overview'
-                  ? 'Overview'
-                  : location.pathname.replace('/', '').replace('-', ' ')}
+              <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
+              <span
+                className={`text-xs font-display font-bold uppercase tracking-wide ${
+                  isLight ? 'text-slate-900' : 'text-slate-100'
+                }`}
+              >
+                {getPageLabel(location.pathname)}
               </span>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               {/* Theme Toggle Button */}
               <button
                 onClick={toggleTheme}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
-                  theme === 'light'
-                    ? 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200 shadow-sm'
-                    : 'bg-[#12151d] border-[#222735] text-amber-400 hover:bg-[#1a1f2c]'
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    : 'bg-[#121620] border-[#222838] text-slate-200 hover:bg-[#191f2d]'
                 }`}
-                title={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} Mode`}
+                title={`Switch to ${isLight ? 'Dark' : 'Light'} Mode`}
               >
-                {theme === 'light' ? (
+                {isLight ? (
                   <>
-                    <Moon className="h-3.5 w-3.5 text-indigo-600" />
+                    <Moon className="h-3.5 w-3.5 text-slate-600" />
                     <span>Dark</span>
                   </>
                 ) : (
@@ -75,17 +96,32 @@ export const App: React.FC = () => {
                   </>
                 )}
               </button>
+
               {activeAccount ? (
-                <div className="flex items-center gap-2 bg-[#12151d] border border-[#222735] px-3 py-1.5 rounded-xl text-xs font-mono">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-slate-400 hidden sm:inline">{activeAccount.broker}:</span>
-                  <span className="font-bold text-white">{activeAccount.accountNumber}</span>
-                  <span className="text-[#c4f042] font-extrabold ml-1">
+                <div
+                  className={`flex items-center gap-2 border px-3 py-1.5 rounded-xl text-xs font-mono ${
+                    isLight
+                      ? 'bg-white border-slate-200 text-slate-800 shadow-2xs'
+                      : 'bg-[#12151d] border-[#222735] text-slate-200'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="text-slate-500 hidden sm:inline">{activeAccount.broker}:</span>
+                  <span className="font-bold">{activeAccount.accountNumber}</span>
+                  <span
+                    className={`font-bold ml-1 ${
+                      isLight ? 'text-emerald-600' : 'text-emerald-400'
+                    }`}
+                  >
                     ${activeAccount.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                   <Link
                     to="/settings"
-                    className="ml-1 text-[10px] text-purple-400 hover:text-purple-300 font-sans font-bold underline"
+                    className={`ml-1.5 text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded border ${
+                      isLight
+                        ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        : 'bg-[#1a1f2c] text-slate-300 border-[#293042] hover:text-white'
+                    }`}
                     title="Switch or Edit Account"
                   >
                     Switch
@@ -94,16 +130,22 @@ export const App: React.FC = () => {
               ) : (
                 <button
                   onClick={() => setIsConnectModalOpen(true)}
-                  className="flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition-colors"
+                  className="flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer"
                 >
                   <Server className="h-3.5 w-3.5" />
                   <span>Connect MT5</span>
                 </button>
               )}
 
-              <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400 font-semibold">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Unlimited Free AI</span>
+              <div
+                className={`hidden lg:flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold ${
+                  isLight
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400'
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>MT5 Bridge Live</span>
               </div>
             </div>
           </header>

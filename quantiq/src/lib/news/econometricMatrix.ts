@@ -1,6 +1,6 @@
 // ============================================================================
-// econometricMatrix.ts — Pipnex Econometric Modeling & Scenario Matrix
-// Reconstructed from Pipnex Trade Lens v0.80.7 (Phase 6Z / eventOutlook.js)
+// econometricMatrix.ts — Quantiq Econometric Modeling & Scenario Matrix
+// Reconstructed from Quantiq Trade Lens (Phase 6Z / eventOutlook.js)
 // ============================================================================
 
 import type { NewsEvent, EconometricMatrix, ReactionScenario } from './types';

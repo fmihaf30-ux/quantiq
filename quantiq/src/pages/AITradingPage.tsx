@@ -14,20 +14,19 @@ import {
   ChevronDown,
   Crosshair
 } from 'lucide-react';
-import { fetchLiveMarketPrice, formatSymbolPrice } from '../lib/livePrices';
+import { fetchLiveMarketPrice, formatSymbolPrice, MARKET_INSTRUMENTS } from '../lib/livePrices';
 import { analyzeChartImageOrCandles } from '../lib/chartAnalysis';
 import { store } from '../lib/store';
 import { executeMetaApiTrade } from '../lib/metaapi';
 import { OrderMappedChart } from '../components/OrderMappedChart';
+import { useTheme } from '../context/ThemeContext';
 import type { ChartAnalysis, TradeSetup } from '@engine';
 
-const ASSETS = [
-  { label: 'XAU/USD (Gold)', symbol: 'XAUUSD', tv: 'OANDA:XAUUSD' },
-  { label: 'EUR/USD', symbol: 'EURUSD', tv: 'OANDA:EURUSD' },
-  { label: 'BTC/USD (Bitcoin)', symbol: 'BTCUSD', tv: 'BINANCE:BTCUSDT' },
-  { label: 'US30 (Dow Jones)', symbol: 'US30', tv: 'CAPITALCOM:US30' },
-  { label: 'GBP/USD', symbol: 'GBPUSD', tv: 'OANDA:GBPUSD' },
-];
+const ASSETS = MARKET_INSTRUMENTS.map((inst) => ({
+  label: `${inst.display} — ${inst.name}`,
+  symbol: inst.symbol,
+  tv: inst.tvSymbol,
+}));
 
 const TIMEFRAMES = [
   { label: 'M1', val: '1' },
@@ -41,6 +40,7 @@ const TIMEFRAMES = [
 ];
 
 export const AITradingPage: React.FC = () => {
+  const { theme } = useTheme();
   const [selectedAsset, setSelectedAsset] = useState(ASSETS[0]);
   const [timeframe, setTimeframe] = useState(TIMEFRAMES[2]); // M15 default
   const [livePrice, setLivePrice] = useState<number>(4142.50);
@@ -49,7 +49,7 @@ export const AITradingPage: React.FC = () => {
   const [chatInput, setChatInput] = useState('');
   const [isExecutingTrade, setIsExecutingTrade] = useState(false);
   const [tradeNotice, setTradeNotice] = useState<string | null>(null);
-  const [chartEngine, setChartEngine] = useState<'pipnex' | 'tradingview'>('pipnex');
+  const [chartEngine, setChartEngine] = useState<'quantiq' | 'tradingview'>('quantiq');
 
   const activeAccount = store.getActiveAccount();
 
@@ -160,11 +160,11 @@ export const AITradingPage: React.FC = () => {
           openTime: new Date().toISOString(),
         });
 
-        setTradeNotice(`✅ Market order #${ticket} executed on MT5: ${setup.direction.toUpperCase()} ${effectiveLot} Lots on ${selectedAsset.symbol} @ ${setup.entry.toFixed(2)} (${settings.mode === 'RISK_PCT' ? `${settings.riskPercent}% Risk` : 'Fixed Lot'})`);
-        alert(`✅ Market order placed on MT5!\n${setup.direction.toUpperCase()} 0.10 ${selectedAsset.symbol} @ ${setup.entry.toFixed(2)} (Ticket #${ticket})`);
+        setTradeNotice(`Market order #${ticket} executed on MT5: ${setup.direction.toUpperCase()} ${effectiveLot} Lots on ${selectedAsset.symbol} @ ${formatSymbolPrice(selectedAsset.symbol, setup.entry)} (${settings.mode === 'RISK_PCT' ? `${settings.riskPercent}% Risk` : 'Fixed Lot'})`);
+        alert(`Market order placed on MT5.\n${setup.direction.toUpperCase()} ${effectiveLot} Lots ${selectedAsset.symbol} @ ${formatSymbolPrice(selectedAsset.symbol, setup.entry)} (Ticket #${ticket})`);
       } else {
-        setTradeNotice(`✅ Pending limit order #${ticket} placed on MT5: ${setup.direction === 'buy' ? 'BUY_LIMIT' : 'SELL_LIMIT'} 0.10 ${selectedAsset.symbol} @ ${setup.entry.toFixed(2)}`);
-        alert(`✅ Pending limit order placed on MT5!\n${setup.direction === 'buy' ? 'BUY_LIMIT' : 'SELL_LIMIT'} 0.10 ${selectedAsset.symbol} @ ${setup.entry.toFixed(2)} (Ticket #${ticket})`);
+        setTradeNotice(`Pending limit order #${ticket} placed on MT5: ${setup.direction === 'buy' ? 'BUY_LIMIT' : 'SELL_LIMIT'} ${effectiveLot} Lots ${selectedAsset.symbol} @ ${formatSymbolPrice(selectedAsset.symbol, setup.entry)}`);
+        alert(`Pending limit order placed on MT5.\n${setup.direction === 'buy' ? 'BUY_LIMIT' : 'SELL_LIMIT'} ${effectiveLot} Lots ${selectedAsset.symbol} @ ${formatSymbolPrice(selectedAsset.symbol, setup.entry)} (Ticket #${ticket})`);
       }
     } catch (err: any) {
       alert(`MT5 Execution Notice: ${err.message || 'Dispatched'}`);
@@ -179,7 +179,7 @@ export const AITradingPage: React.FC = () => {
   // TradingView Embed URL
   const tvEmbedUrl = `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(
     selectedAsset.tv
-  )}&interval=${timeframe.val}&hidesidetoolbar=0&symboledit=1&saveimage=1&toolbarbg=07090e&studies=%5B%22STD%3BEMA%22%5D&theme=dark&style=1&timezone=Etc%2FUTC&locale=en`;
+  )}&interval=${timeframe.val}&hidesidetoolbar=0&symboledit=1&saveimage=1&toolbarbg=${theme === 'light' ? 'ffffff' : '07090e'}&studies=%5B%22STD%3BEMA%22%5D&theme=${theme}&style=1&timezone=Etc%2FUTC&locale=en`;
 
   return (
     <div className="min-h-screen bg-[#07090e] text-slate-100 flex flex-col font-sans">
@@ -266,14 +266,14 @@ export const AITradingPage: React.FC = () => {
 
             <div className="flex items-center rounded-xl bg-[#111520] p-0.5 border border-[#1e2434] text-[11px] font-bold">
               <button
-                onClick={() => setChartEngine('pipnex')}
+                onClick={() => setChartEngine('quantiq')}
                 className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition-all ${
-                  chartEngine === 'pipnex'
+                  chartEngine === 'quantiq'
                     ? 'bg-emerald-500 text-slate-950 font-extrabold shadow'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <span>Pipnex AI Chart</span>
+                <span>Quantiq AI Chart</span>
               </button>
               <button
                 onClick={() => setChartEngine('tradingview')}
@@ -288,9 +288,9 @@ export const AITradingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Genuine Embedded TradingView Widget or Pipnex Chart */}
+          {/* Genuine Embedded TradingView Widget or Quantiq Chart */}
           <div className="flex-1 w-full min-h-[560px] bg-[#07090e]">
-            {chartEngine === 'pipnex' ? (
+            {chartEngine === 'quantiq' ? (
               <OrderMappedChart
                 symbol={selectedAsset.symbol}
                 timeframe={timeframe.label}

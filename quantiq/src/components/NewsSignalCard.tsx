@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import type { PipnexNewsSignal, AnalystLane } from '../lib/news';
+import type { QuantiqNewsSignal, AnalystLane } from '../lib/news';
+import { useTheme } from '../context/ThemeContext';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -19,8 +20,8 @@ import {
 import { formatSymbolPrice } from '../lib/livePrices';
 
 export interface NewsSignalCardProps {
-  signal: PipnexNewsSignal;
-  onExecuteTrade?: (sig: PipnexNewsSignal) => void;
+  signal: QuantiqNewsSignal;
+  onExecuteTrade?: (sig: QuantiqNewsSignal) => void;
   isExecuting?: boolean;
 }
 
@@ -29,6 +30,8 @@ export const NewsSignalCard: React.FC<NewsSignalCardProps> = ({
   onExecuteTrade,
   isExecuting = false,
 }) => {
+  const { theme } = useTheme();
+  const isLight = theme === 'light';
   const [showLanes, setShowLanes] = useState(false);
   const [showScenarios, setShowScenarios] = useState(false);
 
@@ -39,16 +42,16 @@ export const NewsSignalCard: React.FC<NewsSignalCardProps> = ({
   return (
     <div className={`rounded-2xl border transition-all overflow-hidden ${
       isImminent 
-        ? 'bg-[#120d18] border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.15)]'
-        : 'bg-[#0e121b] border-[#1e2538] hover:border-purple-500/40 shadow-lg'
+        ? isLight ? 'bg-rose-50/60 border-rose-300 shadow-md' : 'bg-[#120d18] border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.15)]'
+        : isLight ? 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm' : 'bg-[#0e121b] border-[#1e2538] hover:border-purple-500/40 shadow-lg'
     }`}>
       {/* Top Banner: Proximity & Risk State */}
       <div className={`px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-bold ${
         risk.riskState === 'IMMINENT' || risk.riskState === 'ACTIVE'
-          ? 'bg-rose-950/40 border-rose-500/30 text-rose-300'
+          ? isLight ? 'bg-rose-100/70 border-rose-200 text-rose-800' : 'bg-rose-950/40 border-rose-500/30 text-rose-300'
           : risk.riskState === 'HIGH'
-          ? 'bg-amber-950/30 border-amber-500/30 text-amber-300'
-          : 'bg-[#131826] border-[#1a2133] text-slate-300'
+          ? isLight ? 'bg-amber-100/70 border-amber-200 text-amber-800' : 'bg-amber-950/30 border-amber-500/30 text-amber-300'
+          : isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-[#131826] border-[#1a2133] text-slate-300'
       }`}>
         <div className="flex items-center gap-2">
           <Clock className="h-3.5 w-3.5 text-purple-400" />

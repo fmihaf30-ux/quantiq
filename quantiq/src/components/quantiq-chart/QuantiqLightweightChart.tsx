@@ -17,6 +17,8 @@ import {
   ChevronsRightLeft,
   RefreshCw,
 } from "lucide-react";
+import { useTheme } from "../../context/ThemeContext";
+import { getInstrumentSpec } from "../../lib/livePrices";
 
 export interface CandleData {
   time: number; // Unix timestamp in seconds
@@ -82,7 +84,7 @@ export interface SmcElements {
   liquidityZones?: SmcLiquidityZone[];
 }
 
-export interface PipnexLightweightChartProps {
+export interface QuantiqLightweightChartProps {
   symbol: string;
   timeframe: string;
   candles: CandleData[];
@@ -928,38 +930,18 @@ export function SmcElementsOverlay({
 }
 
 const getSymbolPriceFormat = (symbol: string) => {
-  const isGold = symbol.includes("XAU") || symbol.includes("GOLD");
-  const isSynthetic =
-    symbol.startsWith("V") ||
-    symbol.includes("CRASH") ||
-    symbol.includes("BOOM") ||
-    symbol.includes("JUMP") ||
-    symbol.includes("STEP") ||
-    symbol.includes("RANGE") ||
-    symbol.includes("DEX") ||
-    symbol.includes("DSI");
-
-  if (isSynthetic || isGold) {
-    return { precision: 2, minMove: 0.01 };
-  }
-  if (symbol.includes("JPY")) {
-    return { precision: 3, minMove: 0.001 };
-  }
-  return { precision: 5, minMove: 0.00001 };
+  const spec = getInstrumentSpec(symbol);
+  const precision = spec.decimals;
+  const minMove = Number(Math.pow(10, -precision).toFixed(precision));
+  return { precision, minMove };
 };
 
 const getSymbolFullName = (symbol: string): string => {
-  const s = symbol.toUpperCase().replace('/', '').replace(/M$/, '');
-  if (s.includes('XAU')) return 'Gold / US Dollar';
-  if (s.includes('EURUSD')) return 'Euro / US Dollar';
-  if (s.includes('GBPUSD')) return 'British Pound / US Dollar';
-  if (s.includes('BTCUSD')) return 'Bitcoin / US Dollar';
-  if (s.includes('US30')) return 'Dow Jones Industrial 30';
-  if (s.includes('NAS100') || s.includes('USTEC')) return 'Nasdaq 100';
-  return symbol;
+  const spec = getInstrumentSpec(symbol);
+  return `${spec.display} · ${spec.name}`;
 };
 
-export function PipnexLightweightChart({
+export function QuantiqLightweightChart({
   symbol,
   timeframe,
   candles,
@@ -972,7 +954,9 @@ export function PipnexLightweightChart({
   smcElements = null,
   showHeader = true,
   onRefresh,
-}: PipnexLightweightChartProps) {
+}: QuantiqLightweightChartProps) {
+  const { theme } = useTheme();
+  const isLight = theme === "light";
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -998,26 +982,26 @@ export function PipnexLightweightChart({
     const chart = createChart(chartContainerRef.current, {
       layout: {
         background: { color: "transparent" },
-        textColor: "#9ca3af",
+        textColor: isLight ? "#475569" : "#94a3b8",
       },
       grid: {
-        vertLines: { color: "rgba(139, 92, 246, 0.08)" },
-        horzLines: { color: "rgba(139, 92, 246, 0.08)" },
+        vertLines: { color: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(148, 163, 184, 0.06)" },
+        horzLines: { color: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(148, 163, 184, 0.06)" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: "rgba(139, 92, 246, 0.5)",
+          color: isLight ? "rgba(16, 185, 129, 0.45)" : "rgba(16, 185, 129, 0.5)",
           style: LineStyle.Dashed,
         },
         horzLine: {
-          color: "rgba(139, 92, 246, 0.5)",
+          color: isLight ? "rgba(16, 185, 129, 0.45)" : "rgba(16, 185, 129, 0.5)",
           style: LineStyle.Dashed,
         },
       },
-      rightPriceScale: { borderColor: "rgba(139, 92, 246, 0.2)" },
+      rightPriceScale: { borderColor: isLight ? "#e2e8f0" : "rgba(148, 163, 184, 0.16)" },
       timeScale: {
-        borderColor: "rgba(139, 92, 246, 0.2)",
+        borderColor: isLight ? "#e2e8f0" : "rgba(148, 163, 184, 0.16)",
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 5,
@@ -1040,11 +1024,11 @@ export function PipnexLightweightChart({
 
     const { precision, minMove } = getSymbolPriceFormat(symbol);
     const candlestickSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#22c55e",
+      upColor: "#10b981",
       downColor: "#ef4444",
-      borderUpColor: "#22c55e",
+      borderUpColor: "#10b981",
       borderDownColor: "#ef4444",
-      wickUpColor: "#22c55e",
+      wickUpColor: "#10b981",
       wickDownColor: "#ef4444",
       priceFormat: { type: "price", precision, minMove },
     });
@@ -1092,6 +1076,21 @@ export function PipnexLightweightChart({
       } catch {}
     };
   }, [height, symbol]);
+
+  useEffect(() => {
+    if (!chartRef.current) return;
+    chartRef.current.applyOptions({
+      layout: {
+        textColor: isLight ? "#475569" : "#94a3b8",
+      },
+      grid: {
+        vertLines: { color: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(148, 163, 184, 0.06)" },
+        horzLines: { color: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(148, 163, 184, 0.06)" },
+      },
+      rightPriceScale: { borderColor: isLight ? "#e2e8f0" : "rgba(148, 163, 184, 0.16)" },
+      timeScale: { borderColor: isLight ? "#e2e8f0" : "rgba(148, 163, 184, 0.16)" },
+    });
+  }, [isLight]);
 
   useEffect(() => {
     if (symbol !== prevSymbolRef.current || timeframe !== prevTimeframeRef.current) {
@@ -1248,26 +1247,40 @@ export function PipnexLightweightChart({
   const confPct = signal?.confidence ? Math.round(signal.confidence * 100) : 87;
 
   return (
-    <div className={`relative flex flex-col w-full rounded-2xl overflow-hidden bg-[#07090e] border border-[#1b2234] ${className}`} ref={wrapperRef}>
-      {/* Top Banner (Matching Screenshot) */}
+    <div
+      className={`relative flex flex-col w-full rounded-2xl overflow-hidden border ${
+        isLight ? "bg-white border-slate-200" : "bg-[#07090e] border-[#1b2234]"
+      } ${className}`}
+      ref={wrapperRef}
+    >
+      {/* Top Banner */}
       {showHeader && (
-        <div className="flex flex-wrap items-center justify-between px-4 py-2.5 bg-[#0b0e17] border-b border-[#1b2234] text-xs font-mono gap-2">
+        <div
+          className={`flex flex-wrap items-center justify-between px-4 py-2.5 border-b text-xs font-mono gap-2 ${
+            isLight
+              ? "bg-slate-50/90 border-slate-200"
+              : "bg-[#0b0e17] border-[#1b2234]"
+          }`}
+        >
           <div className="flex items-center gap-2.5">
-            <span className="font-black text-white text-sm tracking-wide">{symbol}</span>
+            <span className="font-bold text-white text-sm tracking-wide">{symbol}</span>
             <span className="text-slate-400 text-xs font-medium">{getSymbolFullName(symbol)}</span>
-            <span className="bg-[#241a3e] text-purple-300 border border-purple-500/30 font-bold px-2 py-0.5 rounded text-[11px]">
+            <span
+              className={`font-bold px-2 py-0.5 rounded text-[11px] border ${
+                isLight
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+              }`}
+            >
               {timeframe}
-            </span>
-            <span className="text-slate-500 text-[11px] hidden sm:inline">
-              Lightweight Charts™ v5.0.9 + Coordinate-Synced DOM Overlays (Oe & Le)
             </span>
           </div>
 
           {signal && showSignalLevels && (
-            <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 px-3 py-1 rounded-full text-xs font-bold shadow-[0_0_12px_rgba(16,185,129,0.15)]">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+            <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 px-3 py-1 rounded-full text-xs font-bold">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>
-                AI Signal Active: {signal.direction} (R:R {rrVal} · {confPct}% Conf)
+                SMC Setup Active: {signal.direction} (R:R {rrVal} · {confPct}% Conf)
               </span>
             </div>
           )}
@@ -1276,13 +1289,19 @@ export function PipnexLightweightChart({
 
       {/* Main Chart Canvas & Overlay Container */}
       <div className="relative w-full" style={{ height: `${height}px` }}>
-        {/* Floating Top-Left OHLC Banner (Matching Screenshot) */}
+        {/* Floating Top-Left OHLC Banner */}
         {showPriceLabel && hoveredOhlc && (
-          <div className="absolute top-3 left-3 z-10 pointer-events-none flex items-center gap-2 bg-[#0d111c]/90 border border-zinc-800/80 px-2.5 py-1 rounded-md text-[11px] font-mono shadow-lg">
-            <span className="font-extrabold text-white">
+          <div
+            className={`absolute top-3 left-3 z-10 pointer-events-none flex items-center gap-2 border px-2.5 py-1 rounded-lg text-[11px] font-mono shadow-xs ${
+              isLight
+                ? "bg-white/95 border-slate-200 text-slate-800"
+                : "bg-[#0d111c]/90 border-zinc-800/80 text-white"
+            }`}
+          >
+            <span className="font-extrabold">
               {hoveredOhlc.close.toFixed(precision)}
             </span>
-            <span className={`font-semibold ${priceChange >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+            <span className={`font-semibold ${priceChange >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
               {priceChange >= 0 ? "+" : ""}
               {priceChangePct.toFixed(2)}%
             </span>
@@ -1294,16 +1313,26 @@ export function PipnexLightweightChart({
 
         {/* Loading Spinner */}
         {isLoading && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#07090e]/70 backdrop-blur-[2px]">
-            <div className="flex items-center gap-2 text-xs font-mono text-purple-400">
-              <span className="h-4 w-4 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
-              <span>Loading Candlesticks...</span>
+          <div
+            className={`absolute inset-0 z-30 flex items-center justify-center backdrop-blur-[2px] ${
+              isLight ? "bg-white/75" : "bg-[#07090e]/70"
+            }`}
+          >
+            <div className="flex items-center gap-2 text-xs font-mono text-emerald-500">
+              <span className="h-4 w-4 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+              <span>Loading Market Structure...</span>
             </div>
           </div>
         )}
 
-        {/* Floating Right Action Toolbar (Matching Screenshot 1) */}
-        <div className="absolute top-4 right-20 z-20 flex flex-col items-center gap-1.5 bg-[#0e1320]/85 border border-[#1e2638] p-1.5 rounded-xl backdrop-blur-md shadow-xl text-slate-400">
+        {/* Floating Right Action Toolbar */}
+        <div
+          className={`absolute top-4 right-20 z-20 flex flex-col items-center gap-1.5 border p-1.5 rounded-xl backdrop-blur-md shadow-md ${
+            isLight
+              ? "bg-white/95 border-slate-200 text-slate-600"
+              : "bg-[#0e1320]/85 border-[#1e2638] text-slate-400"
+          }`}
+        >
           <button
             onClick={() => {
               if (!chartRef.current) return;
@@ -1314,9 +1343,11 @@ export function PipnexLightweightChart({
               setCrosshairMode(nextMode);
               chartRef.current.applyOptions({ crosshair: { mode: nextMode } });
             }}
-            className={`p-1.5 rounded-lg transition-all ${
+            className={`p-1.5 rounded-lg transition-all cursor-pointer ${
               crosshairMode === CrosshairMode.Magnet
-                ? "text-purple-400 bg-purple-500/20"
+                ? "text-emerald-600 bg-emerald-500/15"
+                : isLight
+                ? "hover:text-slate-900 hover:bg-slate-100"
                 : "hover:text-white hover:bg-slate-800"
             }`}
             title="Toggle Magnet Crosshair"
@@ -1326,10 +1357,12 @@ export function PipnexLightweightChart({
 
           <button
             onClick={() => setOverlaysVisible(!overlaysVisible)}
-            className={`p-1.5 rounded-lg transition-all ${
+            className={`p-1.5 rounded-lg transition-all cursor-pointer ${
               overlaysVisible
-                ? "hover:text-white hover:bg-slate-800"
-                : "text-amber-400 bg-amber-500/20"
+                ? isLight
+                  ? "hover:text-slate-900 hover:bg-slate-100"
+                  : "hover:text-white hover:bg-slate-800"
+                : "text-amber-500 bg-amber-500/15"
             }`}
             title="Toggle Position & SMC Overlays"
           >
@@ -1342,7 +1375,9 @@ export function PipnexLightweightChart({
 
           <button
             onClick={() => chartRef.current?.timeScale().fitContent()}
-            className="p-1.5 rounded-lg hover:text-white hover:bg-slate-800 transition-all"
+            className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+              isLight ? "hover:text-slate-900 hover:bg-slate-100" : "hover:text-white hover:bg-slate-800"
+            }`}
             title="Fit Chart to View"
           >
             <Maximize2 className="h-3.5 w-3.5" />
@@ -1350,7 +1385,9 @@ export function PipnexLightweightChart({
 
           <button
             onClick={() => chartRef.current?.timeScale().resetTimeScale()}
-            className="p-1.5 rounded-lg hover:text-white hover:bg-slate-800 transition-all"
+            className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+              isLight ? "hover:text-slate-900 hover:bg-slate-100" : "hover:text-white hover:bg-slate-800"
+            }`}
             title="Reset Time Scale"
           >
             <ChevronsRightLeft className="h-3.5 w-3.5 rotate-90" />
@@ -1359,7 +1396,9 @@ export function PipnexLightweightChart({
           {onRefresh && (
             <button
               onClick={onRefresh}
-              className="p-1.5 rounded-lg hover:text-white hover:bg-slate-800 transition-all"
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                isLight ? "hover:text-slate-900 hover:bg-slate-100" : "hover:text-white hover:bg-slate-800"
+              }`}
               title="Refresh Candlesticks"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -1393,17 +1432,9 @@ export function PipnexLightweightChart({
           className="w-full h-full overflow-hidden"
           style={{ touchAction: "none", userSelect: "none" }}
         />
-
-        {/* TradingView Brand Mark in Bottom Left (Matching Screenshot) */}
-        <div className="absolute bottom-2 left-2 z-10 pointer-events-none opacity-40 select-none">
-          <svg className="h-4 w-6 fill-white" viewBox="0 0 36 28">
-            <path d="M14 22H7V11h7v11zm11 0h-7V6h7v16zm11 0h-7V0h7v22z" opacity=".2"/>
-            <path d="M3.6 20.8h6.8V9.6H3.6v11.2zm11 0h6.8V4.8h-6.8v16zm11 0h6.8V0h-6.8v20.8z"/>
-          </svg>
-        </div>
       </div>
     </div>
   );
 }
 
-export default PipnexLightweightChart;
+export default QuantiqLightweightChart;

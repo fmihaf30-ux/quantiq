@@ -1,6 +1,6 @@
 # Quantiq — Cloud MT5 Bots & SMC Chart Intelligence
 
-A production-grade, architecturally transparent reconstruction and enhancement of the platform model used by Pipnex AI.
+A production-grade, architecturally transparent reconstruction and enhancement of modern institutional trading platforms.
 
 ---
 

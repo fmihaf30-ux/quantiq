@@ -17,12 +17,11 @@ const ThemeContext = createContext<ThemeContextType>({
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<Theme>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('quantiq_theme') as Theme | null;
+      const saved = localStorage.getItem('quantiq_theme_v2') as Theme | null;
       if (saved === 'light' || saved === 'dark') return saved;
-      // Default to dark
-      return 'dark';
+      return 'light';
     }
-    return 'dark';
+    return 'light';
   });
 
   const applyTheme = (t: Theme) => {
@@ -36,6 +35,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       root.classList.add('dark');
       root.classList.remove('light');
     }
+    localStorage.setItem('quantiq_theme_v2', t);
     localStorage.setItem('quantiq_theme', t);
   };
 

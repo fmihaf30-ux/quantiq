@@ -57,7 +57,7 @@ class DataService {
     };
     if (typeof window === 'undefined') return defaultSettings;
     try {
-      const stored = localStorage.getItem('quantiq_global_risk_settings') || localStorage.getItem('pipnex_global_risk_settings');
+      const stored = localStorage.getItem('quantiq_global_risk_settings');
       if (stored) {
         const parsed = JSON.parse(stored);
         // Reset legacy default of 3.0 to 0 (disabled) so it doesn't block trading
@@ -79,7 +79,7 @@ class DataService {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('quantiq_global_risk_settings', JSON.stringify(this.riskSettings));
-        localStorage.setItem('pipnex_global_risk_settings', JSON.stringify(this.riskSettings));
+        localStorage.setItem('quantiq_global_risk_settings', JSON.stringify(this.riskSettings));
       } catch {}
     }
     this.notify();

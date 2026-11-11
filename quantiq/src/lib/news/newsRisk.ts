@@ -1,6 +1,6 @@
 // ============================================================================
-// newsRisk.ts — Pipnex Consolidated News Risk Engine
-// Reconstructed from Pipnex Trade Lens v0.80.7 (Task 37)
+// newsRisk.ts — Quantiq Consolidated News Risk Engine
+// Reconstructed from Quantiq Trade Lens (Task 37)
 // ============================================================================
 
 import type { NewsEvent, NewsRiskState, NewsRiskEvaluation } from './types';

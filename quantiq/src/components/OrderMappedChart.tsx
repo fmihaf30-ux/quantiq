@@ -13,12 +13,12 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import {
-  PipnexLightweightChart,
+  QuantiqLightweightChart,
   type CandleData,
   type TradeSignal,
   type SmcElements,
-} from './pipnex-chart/PipnexLightweightChart';
-import { evaluatePipnexMarket, type PipnexOpportunity } from '../lib/pipnex';
+} from './quantiq-chart/QuantiqLightweightChart';
+import { evaluateQuantiqMarket, type QuantiqOpportunity } from '../lib/quantiq-smc';
 
 export interface OrderMappedChartProps {
   symbol: string;
@@ -77,10 +77,10 @@ export const OrderMappedChart: React.FC<OrderMappedChartProps> = ({
   const priceChange = lastCandle && prevCandle ? lastCandle.close - prevCandle.close : 0;
   const priceChangePercent = prevCandle && prevCandle.close > 0 ? (priceChange / prevCandle.close) * 100 : 0;
 
-  // 2. Run Deterministic Pipnex Mathematical Engine Suite
-  const pipnexOpportunity = useMemo<PipnexOpportunity | null>(() => {
+  // 2. Run Deterministic Quantiq Mathematical Engine Suite
+  const quantiqOpportunity = useMemo<QuantiqOpportunity | null>(() => {
     if (!candles || candles.length < 20) return null;
-    return evaluatePipnexMarket(candles, {
+    return evaluateQuantiqMarket(candles, {
       symbol,
       timeframe,
       currentPrice: livePrice,
@@ -96,13 +96,13 @@ export const OrderMappedChart: React.FC<OrderMappedChartProps> = ({
     });
   }, [candles, symbol, timeframe, livePrice, activePosition]);
 
-  // 3. Derive Institutional SMC Elements from Pipnex Mathematical Engine
+  // 3. Derive Institutional SMC Elements from Quantiq Mathematical Engine
   const smcElements: SmcElements = useMemo(() => {
-    if (!showZones || !pipnexOpportunity) {
+    if (!showZones || !quantiqOpportunity) {
       return {};
     }
-    return pipnexOpportunity.smcElements;
-  }, [showZones, pipnexOpportunity]);
+    return quantiqOpportunity.smcElements;
+  }, [showZones, quantiqOpportunity]);
 
   // 4. Derive Long/Short Trade Signal with Stop-First Rule & Order Type
   const tradeSignal: TradeSignal | null = useMemo(() => {
@@ -164,21 +164,21 @@ export const OrderMappedChart: React.FC<OrderMappedChartProps> = ({
       };
     }
 
-    // C. Deterministic Pipnex Mathematical Engine Winning Primary Setup (or Active MT5 Position)
-    if (pipnexOpportunity) {
-      const isLimit = isLimitMode || pipnexOpportunity.orderType === 'LIMIT' || (previewLimitPrice !== null && previewLimitPrice !== undefined);
-      const entry = (previewLimitPrice && !activePosition) ? previewLimitPrice : pipnexOpportunity.entry;
+    // C. Deterministic Quantiq Mathematical Engine Winning Primary Setup (or Active MT5 Position)
+    if (quantiqOpportunity) {
+      const isLimit = isLimitMode || quantiqOpportunity.orderType === 'LIMIT' || (previewLimitPrice !== null && previewLimitPrice !== undefined);
+      const entry = (previewLimitPrice && !activePosition) ? previewLimitPrice : quantiqOpportunity.entry;
 
       return {
-        direction: pipnexOpportunity.direction,
+        direction: quantiqOpportunity.direction,
         entry,
-        stopLoss: pipnexOpportunity.stopLoss,
-        takeProfit1: pipnexOpportunity.takeProfit1,
-        takeProfit2: pipnexOpportunity.takeProfit2,
-        confidence: pipnexOpportunity.confidence,
-        strategy: activePosition ? `MT5 #${activePosition.ticket} (${pipnexOpportunity.strategy})` : pipnexOpportunity.strategy,
+        stopLoss: quantiqOpportunity.stopLoss,
+        takeProfit1: quantiqOpportunity.takeProfit1,
+        takeProfit2: quantiqOpportunity.takeProfit2,
+        confidence: quantiqOpportunity.confidence,
+        strategy: activePosition ? `MT5 #${activePosition.ticket} (${quantiqOpportunity.strategy})` : quantiqOpportunity.strategy,
         orderType: isLimit ? 'LIMIT' : 'MARKET',
-        entryTime: pipnexOpportunity.entryTime,
+        entryTime: quantiqOpportunity.entryTime,
         ticket: activePosition?.ticket,
       };
     }
@@ -190,7 +190,7 @@ export const OrderMappedChart: React.FC<OrderMappedChartProps> = ({
     previewLimitPrice,
     isLimitMode,
     latestSMCSetup,
-    pipnexOpportunity,
+    quantiqOpportunity,
     livePrice,
     showSignalLevels,
   ]);
@@ -220,13 +220,13 @@ export const OrderMappedChart: React.FC<OrderMappedChartProps> = ({
             </div>
           )}
 
-          {/* Pipnex Engine Strategy Badge */}
-          {pipnexOpportunity && (
+          {/* Quantiq Engine Strategy Badge */}
+          {quantiqOpportunity && (
             <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-purple-500/10 border border-purple-500/30 text-[11px] font-bold text-purple-300">
               <Sparkles className="h-3 w-3 text-purple-400" />
-              <span>{pipnexOpportunity.strategy}</span>
+              <span>{quantiqOpportunity.strategy}</span>
               <span className="bg-purple-950/80 px-1.5 py-0.2 rounded text-emerald-400 border border-purple-700/50">
-                {pipnexOpportunity.riskReward}R
+                {quantiqOpportunity.riskReward}R
               </span>
             </div>
           )}
@@ -309,9 +309,9 @@ export const OrderMappedChart: React.FC<OrderMappedChartProps> = ({
         </div>
       </div>
 
-      {/* Main Pipnex Chart Canvas */}
+      {/* Main Quantiq Chart Canvas */}
       <div className="flex-1 w-full min-h-[500px]">
-        <PipnexLightweightChart
+        <QuantiqLightweightChart
           symbol={symbol}
           timeframe={timeframe}
           candles={candles}
