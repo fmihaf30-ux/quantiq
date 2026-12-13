@@ -297,13 +297,24 @@ export const BASELINE_PRICES: Record<string, number> = Object.fromEntries(
 );
 
 /**
- * Strips broker suffixes (e.g. XAUUSDm -> XAUUSD, EUR/USD -> EURUSD)
+ * Strips broker suffixes (e.g. XAUUSDm, XAUUSDz, EURUSDc, US30z -> XAUUSD, EURUSD, US30)
  */
 export function normalizeSymbol(raw: string): string {
-  const s = (raw || 'XAUUSD').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  // Strip trailing broker micro/cent suffix 'M' or 'C' when length > 6 (e.g. XAUUSDM -> XAUUSD)
-  if (s.length === 7 && (s.endsWith('M') || s.endsWith('C'))) {
+  const trimmed = (raw || 'XAUUSD').trim().replace(/\//g, '');
+  // Preserve case briefly to detect lowercase broker suffixes like US30z, USOILm, XAUUSDz, EURUSDc
+  const lowerSuffixMatch = trimmed.match(/^([A-Z0-9]{4,7})(?:[zmcrpe]|\.(?:z|m|r|raw|pro)?|_i|pro|raw)$/);
+  if (lowerSuffixMatch) {
+    return lowerSuffixMatch[1].toUpperCase();
+  }
+  const s = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  // Strip trailing single-letter broker suffix (M/C/Z/R/P/E) on 7-char FX/metal/crypto symbols (e.g. XAUUSDZ -> XAUUSD)
+  if (s.length === 7 && /[MCZRPE]$/.test(s)) {
     return s.slice(0, 6);
+  }
+  // Strip broker suffix on known indices/commodities (e.g. US30Z -> US30, USOILZ -> USOIL, USTECZ -> USTEC)
+  const indexMatch = s.match(/^(US30|US100|US500|USTEC|NAS100|SPX500|GER40|DE30|DE40|USOIL|UKOIL)[MCZRPE]$/);
+  if (indexMatch) {
+    return indexMatch[1];
   }
   return s || 'XAUUSD';
 }

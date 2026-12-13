@@ -2,6 +2,7 @@ import { store, type GlobalRiskSettings } from './store';
 import { 
   fetchLivePositions, 
   fetchLiveAccountInfo, 
+  fetchLiveSymbolSpec,
   modifyMetaApiPosition, 
   executeMetaApiTrade,
   closeMetaApiPosition,
@@ -63,6 +64,7 @@ class AutonomousAccountEngine {
   private scaleInTickets: Set<number> = new Set();
   private scaledSymbols: Set<string> = new Set();
   private dailyStartBalance: number = 0;
+  private dailyDateKey: string = '';
   private tradesToday: number = 0;
   private isProcessingLoop: boolean = false;
   private listeners: Set<() => void> = new Set();
@@ -276,8 +278,11 @@ class AutonomousAccountEngine {
         return;
       }
 
-      if (!this.dailyStartBalance || this.dailyStartBalance <= 0) {
+      const todayUtcKey = new Date().toISOString().slice(0, 10);
+      if (this.dailyDateKey !== todayUtcKey || !this.dailyStartBalance || this.dailyStartBalance <= 0) {
+        this.dailyDateKey = todayUtcKey;
         this.dailyStartBalance = activeAccount.balance;
+        this.tradesToday = 0;
       }
 
       const settings = store.getRiskSettings();
@@ -514,6 +519,14 @@ class AutonomousAccountEngine {
         return;
       }
 
+      const maxTradesPerDay = settings.maxTradesPerDay ?? 10;
+      if (maxTradesPerDay > 0 && this.tradesToday >= maxTradesPerDay) {
+        this.statusText = `Daily Trade Cap Reached (${this.tradesToday}/${maxTradesPerDay}). Standing by until next UTC session.`;
+        this.notify();
+        this.isProcessingLoop = false;
+        return;
+      }
+
       // 5. AUTONOMOUS TRADE DISPATCH (INITIAL ENTRY OR SMC SCALE-IN PYRAMID)
       if (currentPositions.length < settings.maxTrades) {
         this.activeAssetIndex = (this.activeAssetIndex + 1) % this.watchlist.length;
@@ -667,25 +680,53 @@ class AutonomousAccountEngine {
           const sl = quantiqOpportunity.stopLoss;
           const tp = quantiqOpportunity.takeProfit1;
 
-          // A9) Dynamic Lot Sizing & Free Margin Safety Cap
-          const pointValue = targetSpec.pointValue;
-          const contractSize = targetSpec.contractSize;
+          // A9) Dynamic Lot Sizing, Live Broker Specs, Free Margin Cap & Hard Single-Trade Risk Fuse
+          const liveSpec = await fetchLiveSymbolSpec(targetSymbol);
+          const pointValue = liveSpec?.pointValue || targetSpec.pointValue;
+          const contractSize = liveSpec?.contractSize || targetSpec.contractSize;
+          const volMin = liveSpec?.volumeMin || 0.01;
+          const volMax = Math.min(10.0, liveSpec?.volumeMax || 10.0);
+          const volStep = liveSpec?.volumeStep || 0.01;
+          const snapVol = (v: number) =>
+            Math.max(volMin, Math.min(volMax, Number((Math.round(v / volStep) * volStep).toFixed(2))));
 
           const slDistance = Math.abs(execPrice - sl);
-          let effectiveLot = settings.fixedLot;
+          let effectiveLot = snapVol(settings.fixedLot);
 
           if (settings.mode === 'RISK_PCT' && slDistance > 0) {
             const riskCash = activeAccount.balance * (settings.riskPercent / 100);
             const calculated = riskCash / (slDistance * pointValue);
-            effectiveLot = Math.max(0.01, Math.min(10.0, parseFloat(calculated.toFixed(2))));
+            effectiveLot = snapVol(calculated);
           }
 
           const freeMargin = activeAccount.freeMargin || activeAccount.balance || 80;
-          const leverage = activeAccount.leverage || 200;
+          const leverage = liveSpec?.leverage || activeAccount.leverage || 200;
           const marginPerLot = (contractSize * livePrice) / leverage;
-          const maxSafeLots = Math.max(0.01, parseFloat(((freeMargin * 0.28) / marginPerLot).toFixed(2)));
+          const maxSafeLots = snapVol((freeMargin * 0.28) / marginPerLot);
           if (effectiveLot > maxSafeLots) {
             effectiveLot = maxSafeLots;
+          }
+
+          // Hard Single-Trade Risk Cap (default 25%): blocks catastrophic flash-crash risk
+          // Auto-bypassed only for Fixed 0.01 lot on tiny < $150 Standard accounts where 0.01 is the broker floor
+          const maxSingleRiskPct = settings.maxSingleTradeRiskPct ?? 25;
+          const isMicroFixedFloor =
+            settings.mode === 'FIXED_LOT' && settings.fixedLot <= volMin && activeAccount.balance < 150;
+          if (maxSingleRiskPct > 0 && !isMicroFixedFloor && activeAccount.balance > 0) {
+            const dollarRisk = slDistance * pointValue * effectiveLot;
+            const riskOfBalPct = (dollarRisk / activeAccount.balance) * 100;
+            if (riskOfBalPct > maxSingleRiskPct) {
+              this.statusText = `Risk Fuse Blocked ${targetSpec.display} ${targetDirection.toUpperCase()} — SL risk $${dollarRisk.toFixed(2)} (${riskOfBalPct.toFixed(1)}%) exceeds ${maxSingleRiskPct}% cap.`;
+              this.notify();
+              await store.addLog({
+                botId: 'autonomous-growth-engine',
+                userId: activeAccount.userId,
+                type: 'trade',
+                message: `[RISK FUSE] Skipped ${targetDirection.toUpperCase()} ${effectiveLot} lots on ${targetSpec.display}: SL distance ${slDistance.toFixed(decimals)} risks $${dollarRisk.toFixed(2)} (${riskOfBalPct.toFixed(1)}% > ${maxSingleRiskPct}% hard cap).`,
+              });
+              this.isProcessingLoop = false;
+              return;
+            }
           }
 
           this.latestSMCSetup = {

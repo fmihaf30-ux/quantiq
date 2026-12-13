@@ -10,7 +10,7 @@ export function calculateEconometricMatrix(
   symbol: string = 'XAUUSD'
 ): EconometricMatrix {
   const name = event.name.toLowerCase();
-  const cleanSym = symbol.toUpperCase().replace('/', '').replace(/M$/, '');
+  const cleanSym = symbol.toUpperCase().replace('/', '').replace(/^([A-Z0-9]{6})[MCZRPE]$/, '$1');
 
   // Base dispersion in pips based on event tier and asset
   let expectedRangePips = 45;

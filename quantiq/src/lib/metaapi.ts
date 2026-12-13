@@ -60,6 +60,75 @@ export interface LivePosition {
   time: number;
 }
 
+export interface LiveSymbolSpec {
+  symbol: string;
+  brokerSymbol: string;
+  contractSize: number;
+  point: number;
+  digits: number;
+  tickSize: number;
+  tickValue: number;
+  pointValue: number;
+  volumeMin: number;
+  volumeMax: number;
+  volumeStep: number;
+  spread: number;
+  spreadPoints: number;
+  leverage: number;
+  currency: string;
+}
+
+const _symbolSpecCache = new Map<string, { ts: number; data: LiveSymbolSpec }>();
+
+/**
+ * Fetch exact live broker symbol specifications (contract size, point value, volume limits, leverage)
+ * directly from the local MT5 Bridge with a 30s TTL cache.
+ */
+export async function fetchLiveSymbolSpec(symbol: string): Promise<LiveSymbolSpec | null> {
+  const key = (symbol || 'XAUUSD').trim().toUpperCase().replace('/', '');
+  const cached = _symbolSpecCache.get(key);
+  if (cached && Date.now() - cached.ts < 30_000) {
+    return cached.data;
+  }
+
+  try {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 1200);
+    const res = await fetch(`${LOCAL_BRIDGE_URL}/symbol-info?symbol=${encodeURIComponent(key)}`, {
+      signal: ctrl.signal,
+    });
+    clearTimeout(timeout);
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data.contractSize === 'number' && data.contractSize > 0) {
+        const spec: LiveSymbolSpec = {
+          symbol: data.symbol || key,
+          brokerSymbol: data.brokerSymbol || key,
+          contractSize: Number(data.contractSize),
+          point: Number(data.point ?? 0.01),
+          digits: Number(data.digits ?? 2),
+          tickSize: Number(data.tickSize ?? data.point ?? 0.01),
+          tickValue: Number(data.tickValue ?? 0),
+          pointValue: Number(data.pointValue ?? data.contractSize),
+          volumeMin: Number(data.volumeMin ?? 0.01),
+          volumeMax: Number(data.volumeMax ?? 100),
+          volumeStep: Number(data.volumeStep ?? 0.01),
+          spread: Number(data.spread ?? 0),
+          spreadPoints: Number(data.spreadPoints ?? 0),
+          leverage: Number(data.leverage ?? 200),
+          currency: data.currency || 'USD',
+        };
+        _symbolSpecCache.set(key, { ts: Date.now(), data: spec });
+        return spec;
+      }
+    }
+  } catch {
+    // Bridge offline — caller falls back to static instrument catalog
+  }
+  return null;
+}
+
 /**
  * Check if the native local MT5 bridge is active
  */

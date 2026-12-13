@@ -194,7 +194,9 @@ class MockStore {
                 botId: 'bot-trish-live',
                 mt5AccountId: matched?.id || 'acc-exness-primary',
                 ticket: p.ticket,
-                symbol: p.symbol.replace(/m$/, ''),
+                symbol: p.symbol.replace(/[mczrpe]$/i, (m: string, offset: number, str: string) =>
+                  str.length >= 5 && (str.length === 7 || /^(US30|US100|US500|USTEC|NAS100|SPX500|GER40|DE30|DE40|USOIL|UKOIL)/i.test(str)) ? '' : m
+                ),
                 type: p.type.toLowerCase() as 'buy' | 'sell',
                 volume: p.volume,
                 openPrice: p.priceOpen,

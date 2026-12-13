@@ -28,7 +28,7 @@ const SYMBOL_CURRENCIES: Record<string, string[]> = {
  * Extracts currencies structurally associated with a trading symbol.
  */
 export function currenciesOfSymbol(symbol: string): string[] {
-  const clean = symbol.toUpperCase().replace('/', '').replace(/M$/, '');
+  const clean = symbol.toUpperCase().replace('/', '').replace(/^([A-Z0-9]{6})[MCZRPE]$/, '$1');
   if (SYMBOL_CURRENCIES[clean]) {
     return SYMBOL_CURRENCIES[clean];
   }

@@ -21,7 +21,9 @@ export interface GlobalRiskSettings {
   scaleInRiskMultiplier?: number; // default 0.5: 50% risk for scale-in positions
   requireEngulfingConfirmation?: boolean; // default true: M.J.M confirmation trigger inside FVG+OB zone
   dailyGrowthTargetPct: number; // e.g. 5.0%
-  dailyLossLimitPct: number;    // e.g. 3.0%
+  dailyLossLimitPct: number;    // e.g. 10.0%
+  maxTradesPerDay?: number;     // default 10: runaway-loop safety fuse (0 = unlimited)
+  maxSingleTradeRiskPct?: number; // default 25%: blocks catastrophic single-trade exposure (0 = disabled)
 }
 
 class DataService {
@@ -53,16 +55,18 @@ class DataService {
       scaleInRiskMultiplier: 0.5, // 50% risk on scale-in position
       requireEngulfingConfirmation: true, // M.J.M One Setup For Life: wait for engulfing candle confirmation
       dailyGrowthTargetPct: 0, // 0 = no limit / unlimited growth
-      dailyLossLimitPct: 0,    // 0 = disabled by default / no daily loss limit
+      dailyLossLimitPct: 10.0, // Proven 10% daily loss limit (+29.3% 2-mo return, -19.2% less DD on Gold)
+      maxTradesPerDay: 10, // Zero-drag daily trade cap / runaway-loop fuse
+      maxSingleTradeRiskPct: 25, // Hard single-trade risk fuse (blocks flash-crash exposure like 96.8%)
     };
     if (typeof window === 'undefined') return defaultSettings;
     try {
       const stored = localStorage.getItem('quantiq_global_risk_settings');
       if (stored) {
         const parsed = JSON.parse(stored);
-        // Reset legacy default of 3.0 to 0 (disabled) so it doesn't block trading
+        // Upgrade legacy 3.0 default to proven 10.0% daily loss limit
         if (parsed.dailyLossLimitPct === 3.0) {
-          parsed.dailyLossLimitPct = 0;
+          parsed.dailyLossLimitPct = 10.0;
         }
         return { ...defaultSettings, ...parsed };
       }

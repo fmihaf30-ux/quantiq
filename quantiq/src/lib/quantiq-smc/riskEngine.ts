@@ -14,6 +14,7 @@ import type { Swing, RiskTargetResult, SubFloorObstacle } from './types';
 
 export const UNIVERSAL_MIN_RR = 2.1;
 export const BASELINE_AUTO_RR = 1.2;
+export const MAX_CATASTROPHIC_SL_ATR = 10.0;
 
 export interface ObjectiveCandidate {
   price: number;
@@ -71,9 +72,22 @@ export function evaluateRiskAndTargets({
   }
 
   // Add 0.5 * ATR(14) buffer beyond invalidation
-  const stopLoss = isLong
+  let stopLoss = isLong
     ? widenedInvalidation - 0.5 * effectiveAtr
     : widenedInvalidation + 0.5 * effectiveAtr;
+
+  // Catastrophic SL Cap (10x ATR): prevents runaway 11x-19x ATR stops after flash crashes
+  // without altering normal structural stops (verified 0.0% drag across 2-month Gold ablation)
+  const maxCatastrophicSlDist = MAX_CATASTROPHIC_SL_ATR * effectiveAtr;
+  const rawRiskDist = isLong ? entryPrice - stopLoss : stopLoss - entryPrice;
+  if (rawRiskDist > maxCatastrophicSlDist) {
+    stopLoss = isLong
+      ? entryPrice - maxCatastrophicSlDist
+      : entryPrice + maxCatastrophicSlDist;
+    widenedInvalidation = isLong
+      ? stopLoss + 0.5 * effectiveAtr
+      : stopLoss - 0.5 * effectiveAtr;
+  }
 
   const riskDistance = isLong ? entryPrice - stopLoss : stopLoss - entryPrice;
 

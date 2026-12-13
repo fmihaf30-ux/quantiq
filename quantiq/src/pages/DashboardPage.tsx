@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { store } from '../lib/store';
 import type { MT5Account, CloudBot, Position, TradeHistoryItem } from '../types';
 import { CloudBotCard } from '../components/CloudBotCard';
@@ -12,6 +12,8 @@ import {
   fetchMacroEvents, 
   DEFAULT_FALLBACK_EVENTS, 
   synthesizeMacroSignal, 
+  generateMacroSignal,
+  fetchLiveUS10YContext,
   evaluateLiveReaction,
   type MacroCalendarEvent, 
   type MacroSignal 
@@ -42,118 +44,209 @@ export const DashboardPage: React.FC = () => {
   const [isStrategyModalOpen, setIsStrategyModalOpen] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
 
+  const SAVED_SIGNALS_KEY = 'quantiq_newsiq_signals_v1';
+
   // NewsIQ Macro Engine State
   const [macroEvents, setMacroEvents] = useState<MacroCalendarEvent[]>(() => DEFAULT_FALLBACK_EVENTS);
-  const [activeMacroSignal, setActiveMacroSignal] = useState<MacroSignal | null>(() => {
-    return synthesizeMacroSignal(DEFAULT_FALLBACK_EVENTS, {
-      targetPair: 'XAUUSD',
-      currentPrice: 4065.00,
-      us10yYield: 4.38,
-      us10y5DayDelta: 0.08
-    });
+  const [savedMacroSignals, setSavedMacroSignals] = useState<MacroSignal[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_SIGNALS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
   });
+  const [activeMacroSignal, setActiveMacroSignal] = useState<MacroSignal | null>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_SIGNALS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed[0];
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const us10yRef = useRef<{ yieldPct: number; chg5dPct: number; source: string }>({
+    yieldPct: 4.25,
+    chg5dPct: 0.0,
+    source: 'fallback',
+  });
+  // Tracks fixed anchor price, fixed start timestamp, and cumulative high/low per signal ID
+  const reactionTrackerRef = useRef<
+    Record<string, { t0Price: number; high: number; low: number; startUtc: string }>
+  >({});
   const [isAnalyzingCluster, setIsAnalyzingCluster] = useState(false);
   const [isExecutingMacroSignal, setIsExecutingMacroSignal] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
+
+  const persistSignals = (updater: (prev: MacroSignal[]) => MacroSignal[]) => {
+    setSavedMacroSignals((prev) => {
+      const next = updater(prev).slice(0, 15);
+      try {
+        localStorage.setItem(SAVED_SIGNALS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      return next;
+    });
+  };
 
   const activeAccount = store.getActiveAccount();
   const runningBotsCount = bots.filter((b) => b.status === 'running').length;
   const totalOpenProfit = positions.reduce((acc, p) => acc + p.profit, 0);
 
-  // Ingest Live Macro Calendar & Synchronize Real-time Gold Price Baseline
+  // Ingest Live Macro Calendar, Real US10Y Yields & Gold Price Baseline (auto-refresh every 60s matching Pipnex)
   useEffect(() => {
     let mounted = true;
+    let initializedSignal = false;
 
-    const initLiveData = async () => {
+    const refreshLiveMacroData = async () => {
       try {
-        const [evs, goldPrice] = await Promise.all([
-          fetchMacroEvents({ country: 'USD', impact: 'High' }),
+        const [evs, goldPrice, us10y] = await Promise.all([
+          fetchMacroEvents({ country: 'USD', impact: 'All' }),
           fetchLiveMarketPrice('XAUUSD'),
+          fetchLiveUS10YContext(),
         ]);
 
         if (!mounted) return;
 
+        us10yRef.current = us10y;
         const liveEvents = evs && evs.length > 0 ? evs : DEFAULT_FALLBACK_EVENTS;
         setMacroEvents(liveEvents);
 
         const realPrice = goldPrice?.price && goldPrice.price > 1000 ? goldPrice.price : 4065.00;
 
-        setActiveMacroSignal((currentSig) => {
-          if (currentSig) {
-            const slOffset = 12.0;
-            const tpOffset = 28.0;
-            const entry = Number(realPrice.toFixed(2));
-            const isBuy = currentSig.signal === 'BUY';
-            return {
-              ...currentSig,
-              entry_suggestion: {
-                entry,
-                stopLoss: Number((isBuy ? entry - slOffset : entry + slOffset).toFixed(2)),
-                takeProfit: Number((isBuy ? entry + tpOffset : entry - tpOffset).toFixed(2)),
-              },
-            };
-          }
-          return synthesizeMacroSignal(liveEvents, {
-            targetPair: 'XAUUSD',
-            currentPrice: realPrice,
-            us10yYield: 4.38,
-            us10y5DayDelta: 0.08,
+        // Bootstrap an initial signal once on first load only if user has no saved signals yet
+        if (!initializedSignal) {
+          initializedSignal = true;
+          setActiveMacroSignal((currentSig) => {
+            if (currentSig) return currentSig;
+            const nextUpcoming =
+              liveEvents.find((e) => new Date(e.scheduled_at_utc).getTime() > Date.now()) ||
+              liveEvents[0];
+            const firstCluster = nextUpcoming
+              ? liveEvents.filter((e) => e.scheduled_at_utc === nextUpcoming.scheduled_at_utc)
+              : liveEvents.slice(0, 1);
+            const initialSig = synthesizeMacroSignal(firstCluster, {
+              targetPair: 'XAUUSD',
+              currentPrice: realPrice,
+              us10yYield: us10y.yieldPct,
+              us10y5DayDelta: us10y.chg5dPct,
+              us10ySource: us10y.source,
+            });
+            persistSignals((prev) => (prev.length > 0 ? prev : [initialSig]));
+            return initialSig;
           });
-        });
+        }
       } catch {
-        // Fallback already pre-set
+        // Keep existing state on transient network failure
       }
     };
 
-    initLiveData();
+    refreshLiveMacroData();
+    const intervalId = setInterval(refreshLiveMacroData, 60000);
     return () => {
       mounted = false;
+      clearInterval(intervalId);
     };
   }, []);
 
-  // Post-Release Real-time Reaction Monitoring Loop
+  // Post-Release Real-time Reaction Monitoring Loop (fixed anchor timestamp + cumulative High/Low excursion tracking)
   useEffect(() => {
-    if (!activeMacroSignal) return;
+    if (!activeMacroSignal || activeMacroSignal.reaction_final_at) return;
 
     let active = true;
+    const sigId = activeMacroSignal.id;
+    const targetPair = activeMacroSignal.pair || 'XAUUSD';
+    const signalDir = activeMacroSignal.signal;
+    const entryAnchor = activeMacroSignal.entry_suggestion?.entry;
+    const scheduledUtc = activeMacroSignal.scheduled_at_utc;
+    const createdUtc = activeMacroSignal.created_at;
+
     const updateReaction = async () => {
       try {
-        const targetPair = activeMacroSignal.pair || 'XAUUSD';
         const live = await fetchLiveMarketPrice(targetPair as any);
         if (!active || !live || typeof live.price !== 'number') return;
 
-        const entry = activeMacroSignal.entry_suggestion?.entry || live.price;
+        const ask = typeof live.ask === 'number' && live.ask > 0 ? live.ask : live.price;
+        const bid = typeof live.bid === 'number' && live.bid > 0 ? live.bid : live.price;
+
+        if (!reactionTrackerRef.current[sigId]) {
+          const t0 = entryAnchor && entryAnchor > 0 ? entryAnchor : live.price;
+          const nowMs = Date.now();
+          const schedMs = scheduledUtc ? new Date(scheduledUtc).getTime() : NaN;
+          // Use actual event release time if already passed, otherwise signal creation time so reaction window advances cleanly
+          const startUtc =
+            !Number.isNaN(schedMs) && schedMs <= nowMs
+              ? scheduledUtc!
+              : createdUtc || new Date().toISOString();
+          reactionTrackerRef.current[sigId] = {
+            t0Price: t0,
+            high: Math.max(t0, ask),
+            low: Math.min(t0, bid),
+            startUtc,
+          };
+        } else {
+          reactionTrackerRef.current[sigId].high = Math.max(reactionTrackerRef.current[sigId].high, ask);
+          reactionTrackerRef.current[sigId].low = Math.min(reactionTrackerRef.current[sigId].low, bid);
+        }
+
+        const tracker = reactionTrackerRef.current[sigId];
         const isGold = targetPair.toUpperCase().includes('XAU');
         const pipSize = isGold ? 0.1 : 0.0001;
 
         const reaction = evaluateLiveReaction(
           live.price,
           {
-            t0Price: entry,
-            signalDirection: activeMacroSignal.signal,
+            t0Price: tracker.t0Price,
+            signalDirection: signalDir,
             pipSize,
             confirmationThresholdPips: 20,
             rejectionThresholdPips: -15,
             reactionWindowMinutes: 25,
-            releaseTimeUtc: activeMacroSignal.is_pre_release ? new Date().toISOString() : new Date().toISOString(),
+            releaseTimeUtc: tracker.startUtc,
           },
-          live.ask || live.price,
-          live.bid || live.price
+          tracker.high,
+          tracker.low
         );
 
+        const updatedAt = new Date().toISOString();
+
         setActiveMacroSignal((prev) =>
-          prev
+          prev && prev.id === sigId
             ? {
                 ...prev,
                 reaction_status: reaction.status,
                 reaction_net_pips: reaction.netPips,
                 reaction_confidence: reaction.confidence,
+                reaction_updated_at: updatedAt,
                 reaction_final_at: reaction.finalAt,
               }
-            : null
+            : prev
+        );
+
+        persistSignals((prev) =>
+          prev.map((s) =>
+            s.id === sigId
+              ? {
+                  ...s,
+                  reaction_status: reaction.status,
+                  reaction_net_pips: reaction.netPips,
+                  reaction_confidence: reaction.confidence,
+                  reaction_updated_at: updatedAt,
+                  reaction_final_at: reaction.finalAt,
+                }
+              : s
+          )
         );
       } catch {
-        // price tick ignore
+        // ignore transient price tick error
       }
     };
 
@@ -163,7 +256,7 @@ export const DashboardPage: React.FC = () => {
       active = false;
       clearInterval(timer);
     };
-  }, [activeMacroSignal?.id, activeMacroSignal?.signal, activeMacroSignal?.pair]);
+  }, [activeMacroSignal?.id, activeMacroSignal?.reaction_final_at]);
 
   // Synchronize Live MT5 positions & accounts
   useEffect(() => {
@@ -226,24 +319,27 @@ export const DashboardPage: React.FC = () => {
     };
   }, [activeAccount?.id]);
 
-  // Cluster Analysis & Multi-Agent Council Generation
+  // Cluster Analysis & Multi-Agent Council Generation (uses live XAUUSD price + live US10Y yield)
   const handleAnalyzeCluster = async (events: MacroCalendarEvent[]) => {
     setIsAnalyzingCluster(true);
     try {
-      const gold = await fetchLiveMarketPrice('XAUUSD');
+      const [gold, us10y] = await Promise.all([
+        fetchLiveMarketPrice('XAUUSD'),
+        fetchLiveUS10YContext(),
+      ]);
+      us10yRef.current = us10y;
       const currentPrice = gold?.price && gold.price > 1000 ? Number(gold.price.toFixed(2)) : 4065.00;
 
-      // Simulate institutional council processing delay
-      await new Promise((resolve) => setTimeout(resolve, 850));
-
-      const newSignal = synthesizeMacroSignal(events, {
+      const newSignal = await generateMacroSignal(events, {
         targetPair: 'XAUUSD',
         currentPrice,
-        us10yYield: 4.38,
-        us10y5DayDelta: 0.08,
+        us10yYield: us10y.yieldPct,
+        us10y5DayDelta: us10y.chg5dPct,
+        us10ySource: us10y.source,
       });
 
       setActiveMacroSignal(newSignal);
+      persistSignals((prev) => [newSignal, ...prev.filter((s) => s.id !== newSignal.id)]);
     } finally {
       setIsAnalyzingCluster(false);
     }
@@ -451,6 +547,9 @@ export const DashboardPage: React.FC = () => {
       <NewsIQDashboard
         events={macroEvents}
         activeSignal={activeMacroSignal}
+        savedSignals={savedMacroSignals}
+        onSelectSignal={(sig) => setActiveMacroSignal(sig)}
+        onDismissSignal={() => setActiveMacroSignal(null)}
         onAnalyzeCluster={handleAnalyzeCluster}
         isAnalyzing={isAnalyzingCluster}
         onExecuteTrade={handleExecuteMacroSignal}

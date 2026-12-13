@@ -53,7 +53,9 @@ export interface DecisionEngine {
     p_above: number;          // % chance actual > consensus
   };
   market_context: {
-    us10y_chg_5d: number;     // 5-day delta on US 10-Year yield (%)
+    us10y_chg_5d: number;     // 5-day % delta on US 10-Year yield (Pipnex threshold: ±0.5)
+    us10y_yield?: number;     // Current US 10-Year yield (%)
+    us10y_source?: string;    // e.g. "yahoo:^TNX" or "fallback"
   };
 }
 
@@ -62,6 +64,10 @@ export interface MacroSignal {
   pair: "XAUUSD" | "EURUSD" | "GBPUSD" | "USDJPY" | string;
   signal: SignalDirection;
   event_type: string;
+  event_title?: string;
+  scheduled_at_utc?: string;
+  cluster_size?: number;
+  created_at?: string;
   is_pre_release: boolean;
   confidence: number;
   analysis_text: string;

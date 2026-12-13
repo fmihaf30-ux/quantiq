@@ -12,7 +12,7 @@ import {
   normalizeSymbol,
   type InstrumentCategory,
 } from '../lib/livePrices';
-import { executeMetaApiTrade, fetchLivePendingOrders, cancelPendingOrder, type LivePendingOrder } from '../lib/metaapi';
+import { executeMetaApiTrade, fetchLivePendingOrders, fetchLivePositions, fetchLiveSymbolSpec, cancelPendingOrder, type LivePendingOrder } from '../lib/metaapi';
 import { autonomousEngine, type AutonomousEngineStatus } from '../lib/autonomousEngine';
 import { OrderMappedChart } from '../components/OrderMappedChart';
 import { getActiveTradingViewChart, drawNativeTradingViewPosition } from '../lib/quantiq-smc';
@@ -310,15 +310,94 @@ export const BotsPage: React.FC = () => {
         sl = Number(sl.toFixed(decimals));
       }
 
-      const pointValue = selectedAsset.spec.pointValue;
+      // Cross-engine opposite-position lock: inspect live MT5 positions so Trish never hedges against Quantiq SMC
+      const liveMt5Positions = await fetchLivePositions();
+      const effectivePositions = Array.isArray(liveMt5Positions) && liveMt5Positions.length > 0
+        ? liveMt5Positions.map((p) => ({
+            symbol: normalizeSymbol(p.symbol),
+            type: String(p.type).toLowerCase() === 'buy' ? 'buy' : 'sell',
+            ticket: p.ticket,
+          }))
+        : positions.map((p) => ({
+            symbol: normalizeSymbol(p.symbol),
+            type: String(p.type).toLowerCase() === 'buy' ? 'buy' : 'sell',
+            ticket: p.ticket,
+          }));
+
+      const opposingPos = effectivePositions.find(
+        (p) => p.symbol === selectedAsset.symbol && p.type !== setup.direction
+      );
+      if (opposingPos) {
+        const msg = `[CROSS-ENGINE LOCK] Blocked Trish ${setup.direction.toUpperCase()} on ${selectedAsset.symbol}: opposite ${opposingPos.type.toUpperCase()} position #${opposingPos.ticket} is already open.`;
+        await store.addLog({
+          botId: bots[0]?.id || 'trish-auto-engine',
+          userId: activeAccount.userId,
+          type: 'trade',
+          message: msg,
+        });
+        alert(msg);
+        return;
+      }
+
+      // Daily Loss Limit check (matches Quantiq Autonomous Engine protection)
+      const engineStatus = autonomousEngine.getStatus();
+      if (riskSettings.dailyLossLimitPct > 0 && engineStatus.growthPctToday <= -riskSettings.dailyLossLimitPct) {
+        const msg = `[RISK GUARD] Blocked Trish entry: Daily Loss Limit (-${riskSettings.dailyLossLimitPct}%) reached (${engineStatus.growthPctToday.toFixed(1)}%).`;
+        await store.addLog({
+          botId: bots[0]?.id || 'trish-auto-engine',
+          userId: activeAccount.userId,
+          type: 'trade',
+          message: msg,
+        });
+        alert(msg);
+        return;
+      }
+
+      // Live broker symbol specs + 28% free-margin safety cap + 25% hard single-trade risk fuse
+      const liveSpec = await fetchLiveSymbolSpec(selectedAsset.symbol);
+      const pointValue = liveSpec?.pointValue || selectedAsset.spec.pointValue;
+      const contractSize = liveSpec?.contractSize || selectedAsset.spec.contractSize;
+      const volMin = liveSpec?.volumeMin || 0.01;
+      const volMax = Math.min(10.0, liveSpec?.volumeMax || 10.0);
+      const volStep = liveSpec?.volumeStep || 0.01;
+      const snapVol = (v: number) =>
+        Math.max(volMin, Math.min(volMax, Number((Math.round(v / volStep) * volStep).toFixed(2))));
+
       const balance = activeAccount.balance || 80.0;
       const cashRisk = balance * (riskSettings.riskPercent / 100);
       const slDist = Math.abs(execPrice - sl);
 
-      let effectiveLot = riskSettings.fixedLot;
+      let effectiveLot = snapVol(riskSettings.fixedLot);
       if (riskSettings.mode === 'RISK_PCT' && slDist > 0) {
         const calculated = cashRisk / (slDist * pointValue);
-        effectiveLot = Math.max(0.01, Math.min(10.0, parseFloat(calculated.toFixed(2))));
+        effectiveLot = snapVol(calculated);
+      }
+
+      const freeMargin = activeAccount.freeMargin || balance || 80;
+      const leverage = liveSpec?.leverage || activeAccount.leverage || 200;
+      const marginPerLot = (contractSize * execPrice) / leverage;
+      const maxSafeLots = snapVol((freeMargin * 0.28) / marginPerLot);
+      if (effectiveLot > maxSafeLots) {
+        effectiveLot = maxSafeLots;
+      }
+
+      const maxSingleRiskPct = riskSettings.maxSingleTradeRiskPct ?? 25;
+      const isMicroFixedFloor =
+        riskSettings.mode === 'FIXED_LOT' && riskSettings.fixedLot <= volMin && balance < 150;
+      if (maxSingleRiskPct > 0 && !isMicroFixedFloor && balance > 0) {
+        const dollarRisk = slDist * pointValue * effectiveLot;
+        const riskOfBalPct = (dollarRisk / balance) * 100;
+        if (riskOfBalPct > maxSingleRiskPct) {
+          const msg = `[RISK FUSE] Blocked Trish ${setup.direction.toUpperCase()} (${effectiveLot} lots) on ${selectedAsset.symbol}: SL risk $${dollarRisk.toFixed(2)} (${riskOfBalPct.toFixed(1)}%) exceeds ${maxSingleRiskPct}% cap.`;
+          await store.addLog({
+            botId: bots[0]?.id || 'trish-auto-engine',
+            userId: activeAccount.userId,
+            type: 'trade',
+            message: msg,
+          });
+          alert(msg);
+          return;
+        }
       }
 
       let ticket = Math.floor(1000000 + Math.random() * 9000000);
@@ -1241,7 +1320,7 @@ export const BotsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleUpdateRiskSettings({
-                    dailyLossLimitPct: riskSettings.dailyLossLimitPct > 0 ? 0 : 5.0
+                    dailyLossLimitPct: riskSettings.dailyLossLimitPct > 0 ? 0 : 10.0
                   })}
                   className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase transition-all ${
                     riskSettings.dailyLossLimitPct > 0

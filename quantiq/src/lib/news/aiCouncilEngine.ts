@@ -19,7 +19,7 @@ export function evaluateAICouncil(
 ): AICouncilResult {
   const eventName = event.name.toLowerCase();
   const isUSD = (event.currency || '').toUpperCase() === 'USD';
-  const cleanSym = symbol.toUpperCase().replace('/', '').replace(/M$/, '');
+  const cleanSym = symbol.toUpperCase().replace('/', '').replace(/^([A-Z0-9]{6})[MCZRPE]$/, '$1');
 
   // 1. Determine Fundamental Expectation from consensus vs previous
   const prevVal = parseFloat(event.previous?.replace(/[^0-9.-]/g, '') || '0');

@@ -7,6 +7,7 @@ Bypasses third-party cloud paywalls and provides zero-latency, 100% free, real-t
 import sys
 import json
 import re
+import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 import urllib.parse
@@ -14,6 +15,8 @@ import urllib.request
 import MetaTrader5 as mt5
 
 PORT = 8000
+_CALENDAR_CACHE = {"ts": 0.0, "data": None}
+_US10Y_CACHE = {"ts": 0.0, "data": None}
 
 def resolve_server_candidates(server_str: str) -> list:
     """Intelligently resolves broker server aliases and auto-fixes typos like Trail -> Trial
@@ -39,16 +42,92 @@ def resolve_server_candidates(server_str: str) -> list:
             
     return candidates
 
+SYMBOL_ALIASES = {
+    "GOLD": ["XAUUSD"],
+    "SILVER": ["XAGUSD"],
+    "NAS100": ["USTEC", "US100", "NDX100"],
+    "US100": ["USTEC", "NAS100"],
+    "SPX500": ["US500", "SP500"],
+    "GER40": ["DE30", "DE40", "GER30"],
+    "DE40": ["DE30", "GER40"],
+    "WTI": ["USOIL"],
+    "BRENT": ["UKOIL"],
+}
+
+BROKER_SUFFIXES = ["", "z", "m", "c", "r", "p", "e", ".", "_i", ".z", ".m", ".r", ".raw", ".pro", "pro", "raw"]
+
+
+def _strip_known_suffix(sym: str) -> str:
+    """Recover base symbol from broker-suffixed symbols like XAUUSDz, XAUUSDm, US30z."""
+    s = sym.strip().replace("/", "")
+    # Exact lowercase broker suffix (e.g. XAUUSDz, US30z, USOILm, EURUSDc)
+    m = re.match(r'^([A-Z0-9]{4,7})(?:[zmcrpe]|\.(?:z|m|r|raw|pro)?|_i|pro|raw)$', s)
+    if m:
+        return m.group(1)
+    # Uppercased 7-char FX/metal/crypto with trailing single-letter suffix (e.g. XAUUSDZ -> XAUUSD)
+    u = s.upper()
+    if len(u) == 7 and u[-1] in ('Z', 'M', 'C', 'R', 'P', 'E'):
+        return u[:6]
+    return u
+
+
+def _select_and_warm_symbol(sym_name: str, info) -> str:
+    if not info.visible:
+        mt5.symbol_select(sym_name, True)
+        # Allow MT5 a brief moment to populate the first live tick for newly selected symbols
+        for _ in range(4):
+            tick = mt5.symbol_info_tick(sym_name)
+            if tick and (tick.bid > 0 or tick.ask > 0):
+                break
+            time.sleep(0.06)
+    return sym_name
+
+
 def get_symbol_name(clean_symbol: str) -> str:
-    """Finds matching broker symbol name and selects it in MarketWatch for live ticks"""
-    clean = clean_symbol.upper().replace('/', '').strip()
-    candidates = [clean, f"{clean}m", f"{clean}c", f"{clean}.", f"{clean}_i"]
-    for c in candidates:
-        info = mt5.symbol_info(c)
-        if info is not None:
-            mt5.symbol_select(c, True)
-            return c
-    return clean
+    """Finds matching broker symbol name (Standard m, Zero z, Cent c, Raw r, etc.) and selects it in MarketWatch."""
+    raw = str(clean_symbol or "XAUUSD").strip().replace("/", "")
+    # 1. If the exact raw symbol already exists and is tradeable on this account, use it immediately
+    exact = mt5.symbol_info(raw)
+    if exact is not None and exact.trade_mode != mt5.SYMBOL_TRADE_MODE_DISABLED:
+        return _select_and_warm_symbol(raw, exact)
+
+    base = _strip_known_suffix(raw)
+    bases = [base] + SYMBOL_ALIASES.get(base, [])
+
+    # 2. Try prioritized standard broker suffixes (including Exness Zero 'z', Standard 'm', Cent 'c', etc.)
+    fallback_disabled = None
+    for b in bases:
+        for suf in BROKER_SUFFIXES:
+            cand = f"{b}{suf}"
+            info = mt5.symbol_info(cand)
+            if info is not None:
+                if info.trade_mode != mt5.SYMBOL_TRADE_MODE_DISABLED:
+                    return _select_and_warm_symbol(cand, info)
+                if fallback_disabled is None:
+                    fallback_disabled = (cand, info)
+
+    # 3. Dynamic broker discovery via mt5.symbols_get for uncommon suffixes
+    for b in bases:
+        matches = mt5.symbols_get(f"{b}*") or []
+        valid = []
+        for s in matches:
+            name_up = s.name.upper()
+            if not name_up.startswith(b):
+                continue
+            rest = name_up[len(b):]
+            # Skip derivative/scaled variants like _X10, _X100, 247 unless nothing else exists
+            is_variant = ('_X' in rest) or ('247' in rest) or rest.startswith('T')
+            is_tradeable = s.trade_mode != mt5.SYMBOL_TRADE_MODE_DISABLED
+            valid.append((0 if is_tradeable else 1, 1 if is_variant else 0, len(s.name), s.name, s))
+        if valid:
+            valid.sort(key=lambda item: (item[0], item[1], item[2]))
+            _, _, _, best_name, best_info = valid[0]
+            return _select_and_warm_symbol(best_name, best_info)
+
+    if fallback_disabled is not None:
+        return _select_and_warm_symbol(fallback_disabled[0], fallback_disabled[1])
+
+    return base
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
@@ -93,6 +172,11 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
             return
 
         elif path in ('/calendar', '/api/forexfactory', '/events'):
+            now_ts = time.time()
+            if _CALENDAR_CACHE["data"] is not None and (now_ts - _CALENDAR_CACHE["ts"]) < 60:
+                self._set_headers(200)
+                self.wfile.write(_CALENDAR_CACHE["data"])
+                return
             try:
                 req = urllib.request.Request(
                     "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
@@ -100,12 +184,68 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
                 )
                 with urllib.request.urlopen(req, timeout=4) as response:
                     raw = response.read()
+                    _CALENDAR_CACHE["ts"] = now_ts
+                    _CALENDAR_CACHE["data"] = raw
                     self._set_headers(200)
                     self.wfile.write(raw)
                     return
             except Exception as e:
+                if _CALENDAR_CACHE["data"] is not None:
+                    self._set_headers(200)
+                    self.wfile.write(_CALENDAR_CACHE["data"])
+                    return
                 self._set_headers(502)
                 self.wfile.write(json.dumps({"error": f"Failed to fetch calendar: {e}"}).encode('utf-8'))
+                return
+
+        elif path in ('/us10y', '/api/us10y', '/yields'):
+            now_ts = time.time()
+            if _US10Y_CACHE["data"] is not None and (now_ts - _US10Y_CACHE["ts"]) < 300:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(_US10Y_CACHE["data"]).encode('utf-8'))
+                return
+            try:
+                req = urllib.request.Request(
+                    "https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?range=10d&interval=1d",
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                )
+                with urllib.request.urlopen(req, timeout=4) as response:
+                    payload = json.loads(response.read().decode('utf-8'))
+                result = (payload.get("chart", {}).get("result") or [None])[0]
+                closes = []
+                if result:
+                    raw_closes = result.get("indicators", {}).get("quote", [{}])[0].get("close", [])
+                    closes = [float(c) for c in raw_closes if c is not None]
+                if len(closes) >= 2:
+                    latest = closes[-1]
+                    ref_idx = max(0, len(closes) - 6)
+                    ref_val = closes[ref_idx]
+                    chg_5d_pct = ((latest - ref_val) / ref_val) * 100.0 if ref_val else 0.0
+                    chg_5d_bps = (latest - ref_val) * 100.0
+                    data = {
+                        "yield_pct": round(latest, 3),
+                        "prev_5d_yield_pct": round(ref_val, 3),
+                        "chg_5d_pct": round(chg_5d_pct, 2),
+                        "chg_5d_bps": round(chg_5d_bps, 1),
+                        "source": "yahoo:^TNX"
+                    }
+                    _US10Y_CACHE["ts"] = now_ts
+                    _US10Y_CACHE["data"] = data
+                    self._set_headers(200)
+                    self.wfile.write(json.dumps(data).encode('utf-8'))
+                    return
+                raise ValueError("Insufficient ^TNX close data")
+            except Exception as e:
+                fallback = {
+                    "yield_pct": 4.25,
+                    "prev_5d_yield_pct": 4.25,
+                    "chg_5d_pct": 0.0,
+                    "chg_5d_bps": 0.0,
+                    "source": "fallback",
+                    "error": str(e)
+                }
+                self._set_headers(200)
+                self.wfile.write(json.dumps(fallback).encode('utf-8'))
                 return
 
         elif path in ('/account', '/account-information'):
@@ -228,6 +368,46 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(prices).encode('utf-8'))
             return
 
+        elif path in ('/symbol-info', '/symbol'):
+            query = urllib.parse.parse_qs(parsed_url.query)
+            sym = query.get('symbol', ['XAUUSD'])[0]
+            broker_sym = get_symbol_name(sym)
+            info = mt5.symbol_info(broker_sym)
+            tick = mt5.symbol_info_tick(broker_sym)
+            acc = mt5.account_info()
+            if not info:
+                self._set_headers(404)
+                self.wfile.write(json.dumps({"error": f"Symbol {sym} ({broker_sym}) not found"}).encode('utf-8'))
+                return
+
+            tick_size = float(info.trade_tick_size or info.point or 0.01)
+            tick_value = float(info.trade_tick_value or 0.0)
+            contract_size = float(info.trade_contract_size or 100.0)
+            # Exact account-currency value of a 1.0 price move per 1.00 lot (handles Standard, Zero, and Cent automatically)
+            point_value = (tick_value / tick_size) if (tick_size > 0 and tick_value > 0) else contract_size
+            spread = abs(tick.ask - tick.bid) if (tick and tick.ask > 0 and tick.bid > 0) else float(info.spread * info.point)
+
+            res = {
+                "symbol": sym,
+                "brokerSymbol": broker_sym,
+                "contractSize": contract_size,
+                "point": float(info.point),
+                "digits": int(info.digits),
+                "tickSize": tick_size,
+                "tickValue": tick_value,
+                "pointValue": round(point_value, 6),
+                "volumeMin": float(info.volume_min or 0.01),
+                "volumeMax": float(info.volume_max or 100.0),
+                "volumeStep": float(info.volume_step or 0.01),
+                "spread": spread,
+                "spreadPoints": int(info.spread or 0),
+                "leverage": int(acc.leverage) if (acc and acc.leverage) else 200,
+                "currency": acc.currency if acc else "USD",
+            }
+            self._set_headers(200)
+            self.wfile.write(json.dumps(res).encode('utf-8'))
+            return
+
         elif path == '/candles':
             query = urllib.parse.parse_qs(parsed_url.query)
             sym = query.get('symbol', ['XAUUSD'])[0]
@@ -245,6 +425,10 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
             }
             tf = tf_map.get(tf_str, mt5.TIMEFRAME_M15)
             broker_sym = get_symbol_name(sym)
+            sym_info = mt5.symbol_info(broker_sym)
+            digits = sym_info.digits if (sym_info and sym_info.digits is not None and sym_info.digits > 0) else (
+                4 if ('USD' in sym and 'XAU' not in sym and 'BTC' not in sym) else 2
+            )
 
             rates = mt5.copy_rates_from_pos(broker_sym, tf, 0, count)
             candle_list = []
@@ -252,10 +436,10 @@ class MT5BridgeHandler(BaseHTTPRequestHandler):
                 for r in rates:
                     candle_list.append({
                         "time": int(r['time']),
-                        "open": round(float(r['open']), 4 if 'USD' in sym and not 'XAU' in sym and not 'BTC' in sym else 2),
-                        "high": round(float(r['high']), 4 if 'USD' in sym and not 'XAU' in sym and not 'BTC' in sym else 2),
-                        "low": round(float(r['low']), 4 if 'USD' in sym and not 'XAU' in sym and not 'BTC' in sym else 2),
-                        "close": round(float(r['close']), 4 if 'USD' in sym and not 'XAU' in sym and not 'BTC' in sym else 2),
+                        "open": round(float(r['open']), digits),
+                        "high": round(float(r['high']), digits),
+                        "low": round(float(r['low']), digits),
+                        "close": round(float(r['close']), digits),
                         "volume": int(r['tick_volume'])
                     })
 
