@@ -165,7 +165,7 @@ export function evaluateRiskAndTargets({
   let isTradable = true;
   let reason: string | undefined;
 
-  if (finalRR < minRR) {
+  if (finalRR + 1e-6 < minRR) {
     isTradable = false;
     reason = `reward_below_floor (${finalRR.toFixed(2)}R < ${minRR}R)`;
   } else if (obstacles.some((o) => o.rr < 1.2)) {
