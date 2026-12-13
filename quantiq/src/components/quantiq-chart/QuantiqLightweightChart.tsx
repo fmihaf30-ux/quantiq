@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
 import { getInstrumentSpec } from "../../lib/livePrices";
+import type { SmcShape } from "../../lib/quantiq-smc/types";
+import { SmcCanvasPrimitive, getSmcPalette } from "./smcPrimitive";
 
 export interface CandleData {
   time: number; // Unix timestamp in seconds
@@ -75,6 +77,8 @@ export interface SmcLiquidityZone {
 }
 
 export interface SmcElements {
+  /** Clean candle-anchored shapes rendered by the native canvas primitive (preferred). */
+  shapes?: SmcShape[];
   supportZones?: SmcZone[];
   resistanceZones?: SmcZone[];
   orderBlocks?: SmcZone[];
@@ -962,6 +966,7 @@ export function QuantiqLightweightChart({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const signalPriceLinesRef = useRef<IPriceLine[]>([]);
+  const smcPrimitiveRef = useRef<SmcCanvasPrimitive | null>(null);
   const hasInitializedRangeRef = useRef<boolean>(false);
   const prevSymbolRef = useRef<string>(symbol);
   const prevTimeframeRef = useRef<string>(timeframe);
@@ -1036,6 +1041,11 @@ export function QuantiqLightweightChart({
     chartRef.current = chart;
     seriesRef.current = candlestickSeries;
 
+    const smcPrimitive = new SmcCanvasPrimitive();
+    smcPrimitive.setPalette(getSmcPalette(isLight));
+    candlestickSeries.attachPrimitive(smcPrimitive);
+    smcPrimitiveRef.current = smcPrimitive;
+
     const handleResize = () => {
       if (chartContainerRef.current) {
         chart.applyOptions({
@@ -1070,6 +1080,7 @@ export function QuantiqLightweightChart({
       window.removeEventListener("resize", handleResize);
       resizeObserver.disconnect();
       try {
+        smcPrimitiveRef.current = null;
         seriesRef.current = null;
         chartRef.current = null;
         chart.remove();
@@ -1091,6 +1102,18 @@ export function QuantiqLightweightChart({
       timeScale: { borderColor: isLight ? "#e2e8f0" : "rgba(148, 163, 184, 0.16)" },
     });
   }, [isLight]);
+
+  useEffect(() => {
+    smcPrimitiveRef.current?.setPalette(getSmcPalette(isLight));
+  }, [isLight]);
+
+  const smcShapes = smcElements?.shapes;
+  const hasNativeSmc = Array.isArray(smcShapes);
+  useEffect(() => {
+    const prim = smcPrimitiveRef.current;
+    if (!prim) return;
+    prim.setShapes(hasNativeSmc && showSignalLevels && overlaysVisible ? (smcShapes as SmcShape[]) : []);
+  }, [smcShapes, hasNativeSmc, showSignalLevels, overlaysVisible, symbol, height]);
 
   useEffect(() => {
     if (symbol !== prevSymbolRef.current || timeframe !== prevTimeframeRef.current) {
@@ -1422,7 +1445,7 @@ export function QuantiqLightweightChart({
           chart={chartRef.current}
           series={seriesRef.current}
           smcElements={smcElements}
-          visible={showSignalLevels && overlaysVisible}
+          visible={showSignalLevels && overlaysVisible && !hasNativeSmc}
           containerRef={chartContainerRef}
         />
 

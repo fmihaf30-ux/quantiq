@@ -32,6 +32,7 @@ import { detectOrderBlocks } from './supplyDemand';
 import { detectFairValueGaps } from './imbalance';
 import { detectLiquidityPools } from './liquidity';
 import { evaluateRiskAndTargets, UNIVERSAL_MIN_RR, ObjectiveCandidate } from './riskEngine';
+import { buildSmcShapes } from './smcShapes';
 
 export interface EvaluateQuantiqOptions {
   symbol?: string;
@@ -388,6 +389,8 @@ export function evaluateQuantiqMarket(
     fairValueGaps: [],
     structureBreaks: [],
     liquidityZones: [],
+    // Clean candle-anchored drawing model (native canvas renderer). Drawing-only.
+    shapes: buildSmcShapes(bars, swings, breaks, orderBlocks, fvgs, pools, atr14),
   };
 
   // Map Order Blocks

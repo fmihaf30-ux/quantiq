@@ -105,7 +105,48 @@ export interface RiskTargetResult {
   reason?: string;
 }
 
+/**
+ * Candle-anchored, theme-agnostic drawing primitives consumed by the native canvas SMC renderer.
+ * Colors are resolved by the chart from a semantic `style` key (dark/light palettes).
+ */
+export type SmcShape =
+  | {
+      kind: 'zone';
+      style: 'ob_bull' | 'ob_bear' | 'fvg' | 'premium' | 'discount';
+      from: number; // Unix seconds of the origin candle
+      to: number | 'right';
+      top: number;
+      bottom: number;
+      label?: string;
+      dashed?: boolean;
+    }
+  | {
+      kind: 'hline';
+      style: 'liq' | 'eq';
+      from: number;
+      to: number | 'right';
+      price: number;
+      label?: string;
+    }
+  | {
+      kind: 'segment';
+      style: 'bos_up' | 'bos_down';
+      t1: number; // pivot candle
+      t2: number; // breakout candle
+      price: number;
+      label?: string;
+    }
+  | {
+      kind: 'label';
+      time: number;
+      price: number;
+      text: string;
+      above: boolean;
+    };
+
 export interface SmcElementsView {
+  /** Clean, candle-anchored shapes (preferred renderer input). */
+  shapes?: SmcShape[];
   supportZones?: { high: number; low: number; label?: string; type?: 'support' | 'resistance' | 'ob_bullish' | 'ob_bearish' | 'fvg_bullish' | 'fvg_bearish' }[];
   resistanceZones?: { high: number; low: number; label?: string; type?: 'support' | 'resistance' | 'ob_bullish' | 'ob_bearish' | 'fvg_bullish' | 'fvg_bearish' }[];
   orderBlocks?: { high: number; low: number; label?: string; type?: 'ob_bullish' | 'ob_bearish' }[];
